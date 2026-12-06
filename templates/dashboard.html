@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_heading %}Financial Dashboard{% endblock %}
+{% block page_subheading %}Live overview calculated dynamically from your personal records{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-saas card-saas-hover kpi-card kpi-income h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label">Total Income</div>
+                    <div class="kpi-value text-income">{{ summary.total_income|inr }}</div>
+                    <div class="small text-muted mt-1">All recorded income</div>
+                </div>
+                <div class="kpi-icon kpi-icon-income"><i class="bi bi-graph-up-arrow"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-saas card-saas-hover kpi-card kpi-expense h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label">Total Expenses</div>
+                    <div class="kpi-value text-expense">{{ summary.total_expenses|inr }}</div>
+                    <div class="small text-muted mt-1">All recorded expenses</div>
+                </div>
+                <div class="kpi-icon kpi-icon-expense"><i class="bi bi-credit-card-2-back"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-saas card-saas-hover kpi-card kpi-savings h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label">Total Savings</div>
+                    <div class="kpi-value text-savings">{{ summary.total_savings|inr }}</div>
+                    <div class="small text-muted mt-1">Income minus Expenses</div>
+                </div>
+                <div class="kpi-icon kpi-icon-savings"><i class="bi bi-piggy-bank"></i></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card-saas card-saas-hover kpi-card kpi-balance h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div>
+                    <div class="kpi-label">Current Balance</div>
+                    <div class="kpi-value {% if summary.current_balance >= 0 %}text-dark{% else %}text-expense{% endif %}">{{ summary.current_balance|inr }}</div>
+                    <div class="small text-muted mt-1">{{ summary.total_tx_count }} total transactions</div>
+                </div>
+                <div class="kpi-icon kpi-icon-balance"><i class="bi bi-wallet2"></i></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="card-saas p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Monthly Financial Summary</h6>
+                    <small class="text-muted">Current month ({{ '%02d'|format(current_month) }}/{{ current_year }})</small>
+                </div>
+                <span class="badge badge-savings">{{ summary.month_tx_count }} entries</span>
+            </div>
+            <div class="row g-3">
+                <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Income</div><div class="fw-bold text-income mt-1">{{ summary.month_income|inr }}</div></div></div>
+                <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Expenses</div><div class="fw-bold text-expense mt-1">{{ summary.month_expenses|inr }}</div></div></div>
+                <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Savings</div><div class="fw-bold text-savings mt-1">{{ summary.month_savings|inr }}</div></div></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card-saas p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div><h6 class="fw-bold mb-0">Budget Overview</h6><small class="text-muted">Monthly spending limit</small></div>
+                <a href="{{ url_for('budget') }}" class="btn btn-sm btn-light border">Manage Budgets</a>
+            </div>
+            {% set ov = budget_overview.overall %}
+            {% if ov.has_budget %}
+                <div class="d-flex justify-content-between small mb-2">
+                    <span>Used: <strong class="text-expense">{{ ov.used|inr }}</strong> of <strong>{{ ov.limit|inr }}</strong></span>
+                    <strong class="{% if ov.is_over %}text-expense{% else %}text-savings{% endif %}">{{ ov.percentage }}%</strong>
+                </div>
+                <div class="progress mb-2" style="height:12px;">
+                    <div class="progress-bar {% if ov.is_over %}bg-danger{% elif ov.percentage >= 75 %}bg-warning{% else %}bg-primary{% endif %}" style="width:{{ ov.progress_width }}%"></div>
+                </div>
+                <div class="small text-muted">Remaining: <strong class="{% if ov.remaining < 0 %}text-expense{% else %}text-income{% endif %}">{{ ov.remaining|inr }}</strong></div>
+            {% else %}
+                <div class="p-3 rounded-3 bg-light border text-center">
+                    <p class="small text-muted mb-2">No monthly budget set for {{ '%02d'|format(current_month) }}/{{ current_year }}.</p>
+                    <a href="{{ url_for('budget') }}" class="btn btn-sm btn-primary">Set Monthly Budget</a>
+                </div>
+            {% endif %}
+            {% if budget_overview.warnings %}
+                <div class="alert alert-danger py-2 px-3 small mt-3 mb-0"><strong>Overspending Warning:</strong> {{ budget_overview.warnings|length }} budget limit(s) exceeded.</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-5">
+        <div class="card-saas p-4 h-100">
+            <h6 class="fw-bold mb-1">Expense Category Distribution</h6>
+            <small class="text-muted d-block mb-3">This year breakdown</small>
+            <div class="chart-container-sm">
+                <canvas id="expensePieChart"></canvas>
+                <div id="pieEmptyState" class="chart-empty d-none"><i class="bi bi-pie-chart fs-2 mb-2"></i><div class="small">Add expenses to view distribution</div></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card-saas p-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div><h6 class="fw-bold mb-0">Monthly Income vs Expenses</h6><small class="text-muted">This year comparison</small></div>
+                <a href="{{ url_for('analytics_page') }}" class="small fw-semibold text-decoration-none">Full Analytics &rarr;</a>
+            </div>
+            <div class="chart-container-sm">
+                <canvas id="incomeExpenseBarChart"></canvas>
+                <div id="barEmptyState" class="chart-empty d-none"><i class="bi bi-bar-chart fs-2 mb-2"></i><div class="small">Record transactions to compare cashflow</div></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <div class="card-saas p-4 h-100">
+            <h6 class="fw-bold mb-1">Expense Category Summary</h6>
+            <small class="text-muted d-block mb-3">Top spending categories</small>
+            {% if summary.category_summary %}
+                {% for item in summary.category_summary[:6] %}
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between small mb-1"><span class="fw-semibold">{{ item.category }}</span><span><strong>{{ item.amount|inr }}</strong> ({{ item.percentage }}%)</span></div>
+                    <div class="progress" style="height:7px;"><div class="progress-bar bg-danger" style="width:{{ item.percentage }}%"></div></div>
+                </div>
+                {% endfor %}
+            {% else %}
+                <div class="text-center text-muted py-4 small">No expense categories recorded yet.</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-lg-8">
+        <div class="card-saas overflow-hidden h-100">
+            <div class="p-4 pb-3 d-flex justify-content-between align-items-center">
+                <div><h6 class="fw-bold mb-0">Recent Transactions</h6><small class="text-muted">Latest financial entries</small></div>
+                <a href="{{ url_for('transactions') }}" class="btn btn-sm btn-light border">View All</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-saas mb-0">
+                    <thead><tr><th>Title</th><th>Category</th><th>Date</th><th>Method</th><th class="text-end">Amount</th></tr></thead>
+                    <tbody>
+                        {% if recent_transactions %}
+                            {% for tx in recent_transactions %}
+                            <tr>
+                                <td class="fw-semibold">{{ tx.title }}{% if tx.is_sample %}<span class="badge badge-sample ms-1">SAMPLE</span>{% endif %}</td>
+                                <td><span class="badge {% if tx.type == 'income' %}badge-income{% else %}badge-expense{% endif %}">{{ tx.category }}</span></td>
+                                <td class="text-muted">{{ tx.date.strftime('%d %b %Y') }}</td>
+                                <td class="text-muted">{{ tx.payment_method }}</td>
+                                <td class="text-end fw-bold {% if tx.type == 'income' %}text-income{% else %}text-expense{% endif %}">{% if tx.type == 'income' %}+{% else %}-{% endif %}{{ tx.amount|inr }}</td>
+                            </tr>
+                            {% endfor %}
+                        {% else %}
+                            <tr><td colspan="5" class="text-center text-muted py-5">No transactions yet. Use <strong>Quick Add</strong> or load sample data!</td></tr>
+                        {% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+<script id="initialAnalyticsData" type="application/json">{{ analytics_data|tojson }}</script>
+{% endblock %}

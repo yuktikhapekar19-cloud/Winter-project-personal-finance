@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}{% if active_tab == 'reports' %}Reports &amp; Export{% else %}Financial Analytics{% endif %}{% endblock %}
+{% block page_heading %}{% if active_tab == 'reports' %}Financial Reports &amp; CSV Export{% else %}Data Analytics Dashboard{% endif %}{% endblock %}
+{% block page_subheading %}Pandas &amp; Chart.js intelligence, reports, and CSV/Excel exports{% endblock %}
+
+{% block content %}
+{% if active_tab != 'reports' %}
+<div class="card-saas p-3 mb-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="small fw-bold text-muted">Filter:</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'this_month' %}active{% endif %}" data-range="this_month">This Month</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'last_month' %}active{% endif %}" data-range="last_month">Last Month</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'last_3_months' %}active{% endif %}" data-range="last_3_months">Last 3 Months</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'this_year' %}active{% endif %}" data-range="this_year">This Year</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'all_time' %}active{% endif %}" data-range="all_time">All Time</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary range-btn {% if analytics_data.range == 'custom' %}active{% endif %}" data-range="custom">Custom</button>
+        </div>
+        <div id="customRangeBox" class="d-flex align-items-center gap-2 {% if analytics_data.range != 'custom' %}d-none{% endif %}">
+            <input type="date" id="analyticsStartDate" class="form-control form-control-sm" value="{{ analytics_data.start_date }}">
+            <input type="date" id="analyticsEndDate" class="form-control form-control-sm" value="{{ analytics_data.end_date }}">
+            <button type="button" id="applyCustomRangeBtn" class="btn btn-sm btn-primary">Apply</button>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-md-4"><div class="card-saas p-3 h-100"><div class="small text-muted">Highest Spending Category</div><div class="fs-5 fw-bold text-expense mt-1" id="metricHighestCatName">—</div><div class="small text-muted" id="metricHighestCatDetail">—</div></div></div>
+    <div class="col-md-4"><div class="card-saas p-3 h-100"><div class="small text-muted">Highest Expense Transaction</div><div class="fs-5 fw-bold mt-1" id="metricHighestTxAmount">—</div><div class="small text-muted text-truncate" id="metricHighestTxDetail">—</div></div></div>
+    <div class="col-md-4"><div class="card-saas p-3 h-100"><div class="small text-muted">Avg Monthly Expense</div><div class="fs-5 fw-bold text-expense mt-1" id="metricAvgMonthlyExpense">₹0.00</div><div class="small text-muted">Savings Rate: <strong id="metricSavingsPct">0%</strong></div></div></div>
+    <div class="col-md-6"><div class="card-saas p-3 h-100"><div class="small text-muted">Monthly Savings (Latest)</div><div class="fs-5 fw-bold text-savings mt-1" id="metricMonthlySavings">₹0.00</div><div class="small text-muted">Net Period Savings: <strong id="metricTotalSavings">₹0.00</strong></div></div></div>
+    <div class="col-md-6">
+        <div class="card-saas p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center"><span class="small text-muted">Income vs Expense</span><span id="metricCmpStatusBadge" class="badge badge-income">Surplus</span></div>
+            <div class="d-flex justify-content-between small mt-2"><span>Income: <strong class="text-income" id="metricCmpIncome">₹0.00</strong></span><span>Expense: <strong class="text-expense" id="metricCmpExpense">₹0.00</strong></span></div>
+            <div class="d-flex justify-content-between small text-muted mt-1"><span>Diff: <strong id="metricCmpDiff">₹0.00</strong></span><span id="metricCmpRatio">0% spent</span></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-5"><div class="card-saas p-4 h-100"><h6 class="fw-bold mb-3">Category-wise Expense Distribution</h6><div class="chart-container"><canvas id="expensePieChart"></canvas><div id="pieEmptyState" class="chart-empty d-none">No expenses in range</div></div></div></div>
+    <div class="col-lg-7"><div class="card-saas p-4 h-100"><h6 class="fw-bold mb-3">Monthly Income vs Expenses</h6><div class="chart-container"><canvas id="incomeExpenseBarChart"></canvas><div id="barEmptyState" class="chart-empty d-none">No data in range</div></div></div></div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-7"><div class="card-saas p-4 h-100"><h6 class="fw-bold mb-3">Monthly Expense Trends</h6><div class="chart-container"><canvas id="expenseTrendLineChart"></canvas><div id="lineEmptyState" class="chart-empty d-none">No trend data</div></div></div></div>
+    <div class="col-lg-5"><div class="card-saas p-4 h-100"><h6 class="fw-bold mb-3">Spending by Payment Method</h6><div class="chart-container"><canvas id="paymentMethodChart"></canvas><div id="pmEmptyState" class="chart-empty d-none">No payment data</div></div></div></div>
+</div>
+
+<div class="card-saas overflow-hidden mb-4">
+    <div class="p-4 pb-2"><h6 class="fw-bold mb-0">Category Breakdown</h6></div>
+    <div class="table-responsive"><table class="table table-saas mb-0"><thead><tr><th>Category</th><th>Count</th><th>Amount</th><th>Share</th></tr></thead><tbody id="analyticsCategoryTableBody"></tbody></table></div>
+</div>
+{% endif %}
+
+<div class="card-saas p-4 mb-4">
+    <h6 class="fw-bold mb-3">Generate Report &amp; Export</h6>
+    <form method="GET" action="/reports" class="row g-3 align-items-end">
+        <div class="col-md-4">
+            <label class="form-label small fw-semibold">Report Type</label>
+            <select name="report_type" class="form-select">
+                <option value="monthly_income" {% if report_type == 'monthly_income' %}selected{% endif %}>Monthly Income Report</option>
+                <option value="monthly_expense" {% if report_type == 'monthly_expense' %}selected{% endif %}>Monthly Expense Report</option>
+                <option value="category_expense" {% if report_type == 'category_expense' %}selected{% endif %}>Category-wise Expense Report</option>
+                <option value="savings" {% if report_type == 'savings' %}selected{% endif %}>Savings Report</option>
+                <option value="date_transactions" {% if report_type == 'date_transactions' %}selected{% endif %}>Date-wise Transaction Report</option>
+            </select>
+        </div>
+        <div class="col-md-3"><label class="form-label small fw-semibold">Start Date</label><input type="date" name="report_start" class="form-control" value="{{ report_start }}"></div>
+        <div class="col-md-3"><label class="form-label small fw-semibold">End Date</label><input type="date" name="report_end" class="form-control" value="{{ report_end }}"></div>
+        <div class="col-md-2 d-grid"><button type="submit" class="btn btn-primary">Generate</button></div>
+    </form>
+</div>
+
+<div class="card-saas overflow-hidden">
+    <div class="p-4 pb-3 d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom">
+        <div>
+            <h6 class="fw-bold mb-1">{{ report_title }}</h6>
+            <div class="small text-muted d-flex gap-3 flex-wrap">
+                {% if report_meta.total is defined %}<span>Total: <strong>{{ report_meta.total|inr }}</strong></span>{% endif %}
+                {% if report_meta.total_income is defined %}<span>Income: <strong class="text-income">{{ report_meta.total_income|inr }}</strong></span>{% endif %}
+                {% if report_meta.total_expense is defined %}<span>Expense: <strong class="text-expense">{{ report_meta.total_expense|inr }}</strong></span>{% endif %}
+                {% if report_meta.total_savings is defined %}<span>Savings: <strong class="text-savings">{{ report_meta.total_savings|inr }}</strong></span>{% endif %}
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('export_report', report_type=report_type, format='csv', start_date=report_start, end_date=report_end) }}" class="btn btn-sm btn-outline-success"><i class="bi bi-filetype-csv me-1"></i>Export CSV</a>
+            <a href="{{ url_for('export_report', report_type=report_type, format='xlsx', start_date=report_start, end_date=report_end) }}" class="btn btn-sm btn-success"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</a>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-saas mb-0">
+            <thead><tr>{% for col in report_columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+            <tbody>
+                {% if report_rows %}
+                    {% for row in report_rows %}
+                    <tr>
+                        {% for col in report_columns %}
+                        <td>
+                            {% if 'INR' in col or 'Amount' in col or 'Income' in col or 'Expenses' in col or ('Savings' in col and 'Rate' not in col) %}
+                                <strong>{{ row[col]|inr }}</strong>
+                            {% else %}
+                                {{ row[col] if row[col] != '' else '—' }}
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr><td colspan="{{ report_columns|length or 1 }}" class="text-center text-muted py-5">No records found for this report.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</div>
+<script id="initialAnalyticsData" type="application/json">{{ analytics_data|tojson }}</script>
+{% endblock %}

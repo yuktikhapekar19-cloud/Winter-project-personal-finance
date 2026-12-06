@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Budget Management{% endblock %}
+{% block page_heading %}Budget Management{% endblock %}
+{% block page_subheading %}Monthly and category budgets with real-time overspending warnings{% endblock %}
+
+{% block content %}
+<div class="card-saas p-3 mb-4">
+    <form method="GET" action="{{ url_for('budget') }}" class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="small fw-bold text-muted">Period:</span>
+            <select name="month" class="form-select form-select-sm w-auto">
+                {% for m_num, m_name in month_names %}<option value="{{ m_num }}" {% if overview.month == m_num %}selected{% endif %}>{{ m_name }}</option>{% endfor %}
+            </select>
+            <select name="year" class="form-select form-select-sm w-auto">
+                {% for y in year_options %}<option value="{{ y }}" {% if overview.year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn btn-sm btn-dark">Load Period</button>
+        </div>
+        <span class="small text-muted">Period: <strong>{{ '%02d'|format(overview.month) }}/{{ overview.year }}</strong></span>
+    </form>
+</div>
+
+{% if overview.warnings %}
+<div class="alert alert-danger border-0 shadow-sm mb-4">
+    <h6 class="fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i>Overspending Warning!</h6>
+    <ul class="mb-0 ps-3 small">
+        {% for w in overview.warnings %}
+        <li><strong>{{ w.scope }}</strong>: Spent <strong>{{ w.spent|inr }}</strong> vs budget <strong>{{ w.budget|inr }}</strong> (Over by <strong>{{ w.over_by|inr }}</strong>)</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+<div class="row g-4">
+    <div class="col-lg-4">
+        <div class="card-saas p-4 mb-4">
+            <h6 class="fw-bold mb-3">Set Monthly Overall Budget</h6>
+            <form action="{{ url_for('save_budget') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="category" value="{{ OVERALL_BUDGET_CATEGORY }}">
+                <input type="hidden" name="month" value="{{ overview.month }}">
+                <input type="hidden" name="year" value="{{ overview.year }}">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Monthly Limit (₹)</label>
+                    <input type="number" name="amount" class="form-control" step="0.01" min="1" value="{{ '%.2f'|format(overview.overall.limit) if overview.overall.has_budget else '' }}" required>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">Save Monthly Budget</button>
+            </form>
+        </div>
+        <div class="card-saas p-4">
+            <h6 class="fw-bold mb-3">Set Category-wise Budget</h6>
+            <form action="{{ url_for('save_budget') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="month" value="{{ overview.month }}">
+                <input type="hidden" name="year" value="{{ overview.year }}">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Category</label>
+                    <select name="category" id="budgetCategorySelect" class="form-select" required>
+                        {% for cat in overview.available_categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Amount (₹)</label>
+                    <input type="number" name="amount" id="budgetCategoryAmount" class="form-control" step="0.01" min="1" required>
+                </div>
+                <button type="submit" class="btn btn-outline-primary w-100">Save Category Budget</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-8">
+        {% set ov = overview.overall %}
+        <div class="card-saas p-4 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0">Overall Monthly Budget Status</h6>
+                {% if ov.has_budget and ov.id %}
+                <form action="{{ url_for('delete_budget', budget_id=ov.id) }}" method="POST" data-confirm="Remove overall monthly budget?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                </form>
+                {% endif %}
+            </div>
+            {% if ov.has_budget %}
+                <div class="row g-3 mb-3">
+                    <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Budget</div><div class="fw-bold text-savings">{{ ov.limit|inr }}</div></div></div>
+                    <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Used</div><div class="fw-bold text-expense">{{ ov.used|inr }}</div></div></div>
+                    <div class="col-4"><div class="p-3 rounded-3 bg-light border"><div class="small text-muted">Remaining</div><div class="fw-bold {% if ov.remaining >= 0 %}text-income{% else %}text-expense{% endif %}">{{ ov.remaining|inr }}</div></div></div>
+                </div>
+                <div class="progress" style="height:12px;"><div class="progress-bar {% if ov.is_over %}bg-danger{% elif ov.percentage >= 75 %}bg-warning{% else %}bg-success{% endif %}" style="width:{{ ov.progress_width }}%"></div></div>
+            {% else %}
+                <p class="small text-muted mb-0">No overall budget set. Total spent this month: <strong class="text-expense">{{ ov.used|inr }}</strong>.</p>
+            {% endif %}
+        </div>
+
+        <div class="card-saas p-4">
+            <h6 class="fw-bold mb-3">Category-wise Budgets</h6>
+            {% if overview.categories %}
+            <div class="row g-3">
+                {% for item in overview.categories %}
+                <div class="col-md-6">
+                    <div class="p-3 rounded-3 border {% if item.is_over %}border-danger bg-danger bg-opacity-10{% else %}bg-light{% endif %}">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-bold">{{ item.category }}</span>
+                            <div class="d-flex gap-2 align-items-center">
+                                <button type="button" class="btn btn-sm btn-link text-primary p-0 edit-budget-btn" data-category="{{ item.category }}" data-amount="{{ '%.2f'|format(item.budget) }}"><i class="bi bi-pencil-square"></i></button>
+                                <form action="{{ url_for('delete_budget', budget_id=item.id) }}" method="POST" data-confirm="Delete {{ item.category }} budget?">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-link text-danger p-0"><i class="bi bi-x-circle"></i></button>
+                                </form>
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between small mb-1"><span>Used: <strong class="text-expense">{{ item.used|inr }}</strong></span><span>Limit: <strong>{{ item.budget|inr }}</strong></span></div>
+                        <div class="progress mb-2" style="height:8px;"><div class="progress-bar bg-{{ item.status }}" style="width:{{ item.progress_width }}%"></div></div>
+                        <div class="d-flex justify-content-between small text-muted"><span>Remaining: <strong>{{ item.remaining|inr }}</strong></span><span>{{ item.percentage }}%</span></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="small text-muted mb-0">No category budgets configured for {{ '%02d'|format(overview.month) }}/{{ overview.year }}.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

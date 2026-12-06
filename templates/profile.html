@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}User Profile{% endblock %}
+{% block page_heading %}User Profile &amp; Account{% endblock %}
+{% block page_subheading %}Manage your details, password, and sample sandbox data{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-lg-4">
+        <div class="card-saas p-4 text-center mb-4">
+            <div class="user-avatar mx-auto mb-3" style="width:70px;height:70px;font-size:1.6rem;">{{ current_user.name[:1]|upper }}</div>
+            <h5 class="fw-bold mb-1">{{ current_user.name }}</h5>
+            <p class="text-muted small mb-2">{{ current_user.email }}</p>
+            <div class="small text-muted mb-3">Member since {{ current_user.created_at.strftime('%d %b %Y') }}</div>
+            <div class="row g-2 mb-3">
+                <div class="col-6"><div class="p-2 rounded-3 bg-light border"><div class="small text-muted">Records</div><div class="fw-bold">{{ real_count }}</div></div></div>
+                <div class="col-6"><div class="p-2 rounded-3 bg-light border"><div class="small text-muted">Budgets</div><div class="fw-bold">{{ budget_count }}</div></div></div>
+            </div>
+            <form action="{{ url_for('logout') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline-danger w-100">Logout</button>
+            </form>
+        </div>
+
+        <div class="card-saas p-4">
+            <h6 class="fw-bold mb-2">Sample Testing Data</h6>
+            <p class="small text-muted mb-3">Isolated from your real financial records.</p>
+            {% if sample_count > 0 %}
+                <div class="d-grid gap-2">
+                    <form action="{{ url_for('switch_scope') }}" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="next" value="{{ url_for('dashboard') }}">
+                        <button type="submit" name="scope" value="{% if is_sample_mode %}real{% else %}sample{% endif %}" class="btn btn-outline-primary btn-sm w-100">
+                            {% if is_sample_mode %}Switch to Real Data{% else %}View Sample Sandbox{% endif %}
+                        </button>
+                    </form>
+                    <form action="{{ url_for('clear_sample_data') }}" method="POST" data-confirm="Remove all sample data?">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="next" value="{{ url_for('profile') }}">
+                        <button type="submit" class="btn btn-outline-danger btn-sm w-100">Clear Sample Data</button>
+                    </form>
+                </div>
+            {% else %}
+                <form action="{{ url_for('load_sample_data') }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="next" value="{{ url_for('dashboard') }}">
+                    <button type="submit" class="btn btn-warning btn-sm w-100 fw-semibold">Load Sample Data</button>
+                </form>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-8">
+        <div class="card-saas p-4 mb-4">
+            <h6 class="fw-bold mb-3">Edit Profile</h6>
+            <form action="{{ url_for('profile') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="update_profile">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Full Name</label><input type="text" name="name" class="form-control" value="{{ current_user.name }}" required minlength="2" maxlength="120"></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Email Address</label><input type="email" name="email" class="form-control" value="{{ current_user.email }}" required></div>
+                </div>
+                <button type="submit" class="btn btn-primary">Update Profile</button>
+            </form>
+        </div>
+
+        <div class="card-saas p-4">
+            <h6 class="fw-bold mb-3">Change Password</h6>
+            <form action="{{ url_for('profile') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="change_password">
+                <div class="mb-3"><label class="form-label small fw-semibold">Current Password</label><input type="password" name="current_password" class="form-control" required></div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6"><label class="form-label small fw-semibold">New Password</label><input type="password" name="new_password" class="form-control" required minlength="6"></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Confirm Password</label><input type="password" name="confirm_password" class="form-control" required minlength="6"></div>
+                </div>
+                <button type="submit" class="btn btn-dark">Update Password</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

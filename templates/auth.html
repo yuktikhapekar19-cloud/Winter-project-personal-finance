@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'register' %}Create Account{% else %}Sign In{% endif %}{% endblock %}
+
+{% block auth_content %}
+<div class="auth-wrapper">
+    <div class="auth-card row g-0">
+        <div class="col-lg-5 auth-side-panel d-none d-lg-flex">
+            <div>
+                <div class="d-flex align-items-center gap-3 mb-4">
+                    <div class="brand-badge" style="width:44px;height:44px;font-size:1.25rem;">₹</div>
+                    <div>
+                        <h4 class="mb-0 fw-bold">FinPulse</h4>
+                        <small class="text-secondary">Personal Finance &amp; Analytics</small>
+                    </div>
+                </div>
+                <h2 class="fw-bold mb-3">Take complete control of your money.</h2>
+                <p class="text-secondary mb-4">Track income, categorize daily expenses, enforce monthly budgets, and visualize spending trends with Pandas &amp; Chart.js.</p>
+                <div class="d-flex gap-2 mb-2 small text-light"><i class="bi bi-check-circle-fill text-success"></i><span>Persistent JSON data store with strict user isolation</span></div>
+                <div class="d-flex gap-2 mb-2 small text-light"><i class="bi bi-check-circle-fill text-success"></i><span>Automated budget alerts &amp; overspending warnings</span></div>
+                <div class="d-flex gap-2 small text-light"><i class="bi bi-check-circle-fill text-success"></i><span>One-click CSV and Excel report exports</span></div>
+            </div>
+            <div class="small text-secondary pt-3 border-top border-secondary border-opacity-25">
+                Powered by Flask, JSON Storage, Pandas &amp; Chart.js
+            </div>
+        </div>
+
+        <div class="col-lg-7 p-4 p-sm-5">
+            <ul class="nav nav-pills mb-4 bg-light p-1 rounded-3">
+                <li class="nav-item flex-fill text-center">
+                    <a class="nav-link {% if mode != 'register' %}active{% endif %}" href="{{ url_for('login') }}">Sign In</a>
+                </li>
+                <li class="nav-item flex-fill text-center">
+                    <a class="nav-link {% if mode == 'register' %}active{% endif %}" href="{{ url_for('register') }}">Create Account</a>
+                </li>
+            </ul>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                    <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+
+            {% if mode == 'register' %}
+            <h3 class="fw-bold mb-1">Create your account</h3>
+            <p class="text-muted mb-4">Start tracking your income, expenses, and budgets.</p>
+            <form method="POST" action="{{ url_for('register') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">Full Name</label>
+                    <input type="text" class="form-control" name="name" value="{{ form_name or '' }}" placeholder="e.g. Aarav Sharma" required minlength="2" maxlength="120">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">Email Address</label>
+                    <input type="email" class="form-control" name="email" value="{{ form_email or '' }}" placeholder="name@example.com" required>
+                </div>
+                <div class="row g-3 mb-4">
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold small">Password</label>
+                        <input type="password" class="form-control" name="password" placeholder="Min. 6 characters" required minlength="6">
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label fw-semibold small">Confirm Password</label>
+                        <input type="password" class="form-control" name="confirm_password" placeholder="Repeat password" required minlength="6">
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary w-100 py-2">Register Account</button>
+            </form>
+            {% else %}
+            <h3 class="fw-bold mb-1">Welcome back</h3>
+            <p class="text-muted mb-4">Sign in to view your personal financial dashboard.</p>
+            <form method="POST" action="{{ url_for('login') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">Email Address</label>
+                    <input type="email" class="form-control" name="email" value="{{ form_email or '' }}" placeholder="name@example.com" required autofocus>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small">Password</label>
+                    <input type="password" class="form-control" name="password" placeholder="Enter your password" required>
+                </div>
+                <div class="form-check mb-4">
+                    <input class="form-check-input" type="checkbox" id="remember" name="remember">
+                    <label class="form-check-label small text-muted" for="remember">Keep me signed in</label>
+                </div>
+                <button type="submit" class="btn btn-primary w-100 py-2">Sign In</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
