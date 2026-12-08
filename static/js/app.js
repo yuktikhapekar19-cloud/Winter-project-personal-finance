@@ -270,5 +270,97 @@
         document.getElementById("applyCustomRangeBtn")?.addEventListener("click", () => {
             fetchAnalytics("custom", document.getElementById("analyticsStartDate")?.value || "", document.getElementById("analyticsEndDate")?.value || "");
         });
+
+        // Currency Converter (Frankfurter API)
+        const fxForm = document.getElementById("currencyConverterForm");
+        if (fxForm) {
+            const fxAmount = document.getElementById("fxAmount");
+            const fxFrom = document.getElementById("fxFrom");
+            const fxTo = document.getElementById("fxTo");
+            const fxSwapBtn = document.getElementById("fxSwapBtn");
+            const fxConvertBtn = document.getElementById("fxConvertBtn");
+            const fxResultBox = document.getElementById("fxResultBox");
+            const fxConvertedValue = document.getElementById("fxConvertedValue");
+            const fxUnitRate = document.getElementById("fxUnitRate");
+            const fxRateMeta = document.getElementById("fxRateMeta");
+            const fxRateDateBadge = document.getElementById("fxRateDateBadge");
+            const fxErrorBox = document.getElementById("fxErrorBox");
+
+            function showFxError(message) {
+                if (fxErrorBox) {
+                    fxErrorBox.textContent = message;
+                    fxErrorBox.classList.remove("d-none");
+                }
+                if (fxResultBox) fxResultBox.classList.add("d-none");
+            }
+
+            async function loadCurrencies() {
+                try {
+                    const resp = await fetch("/api/currency/currencies", { headers: { Accept: "application/json" } });
+                    if (!resp.ok) return;
+                    const data = await resp.json();
+                    const entries = Object.entries(data.currencies || {});
+                    if (entries.length === 0) return;
+
+                    const prevFrom = fxFrom.value || "INR";
+                    const prevTo = fxTo.value || "USD";
+                    const opts = entries.map(([code, name]) => `<option value="${escapeHtml(code)}">${escapeHtml(code)} - ${escapeHtml(name)}</option>`).join("");
+                    fxFrom.innerHTML = opts;
+                    fxTo.innerHTML = opts;
+                    if (data.currencies[prevFrom]) fxFrom.value = prevFrom;
+                    if (data.currencies[prevTo]) fxTo.value = prevTo;
+                } catch (_err) {
+                    // Fallback options already rendered in HTML remain available
+                }
+            }
+
+            async function convertCurrency() {
+                const amount = Number(fxAmount?.value || 0);
+                const fromCurr = fxFrom?.value || "INR";
+                const toCurr = fxTo?.value || "USD";
+                if (!Number.isFinite(amount) || amount <= 0) {
+                    showFxError("Please enter a valid positive amount.");
+                    return;
+                }
+
+                if (fxErrorBox) fxErrorBox.classList.add("d-none");
+                if (fxResultBox) fxResultBox.classList.remove("d-none");
+                if (fxConvertBtn) fxConvertBtn.disabled = true;
+
+                try {
+                    const params = new URLSearchParams({ amount: String(amount), from: fromCurr, to: toCurr });
+                    const resp = await fetch(`/api/currency/convert?${params.toString()}`, { headers: { Accept: "application/json" } });
+                    const data = await resp.json();
+                    if (!resp.ok) {
+                        showFxError(data.error || "Unable to convert currency right now.");
+                        return;
+                    }
+                    const formattedSource = Number(data.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    const formattedTarget = Number(data.converted_amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    if (fxConvertedValue) fxConvertedValue.textContent = `${formattedSource} ${data.from} = ${formattedTarget} ${data.to}`;
+                    if (fxUnitRate) fxUnitRate.textContent = `1 ${data.from} = ${data.rate} ${data.to}`;
+                    if (fxRateMeta) fxRateMeta.textContent = `${data.source} • Rate date: ${data.date}`;
+                    if (fxRateDateBadge && data.date) fxRateDateBadge.textContent = `Updated ${data.date}`;
+                } catch (_err) {
+                    showFxError("Network error while contacting the currency conversion service.");
+                } finally {
+                    if (fxConvertBtn) fxConvertBtn.disabled = false;
+                }
+            }
+
+            fxForm.addEventListener("submit", (e) => {
+                e.preventDefault();
+                convertCurrency();
+            });
+
+            fxSwapBtn?.addEventListener("click", () => {
+                const tmp = fxFrom.value;
+                fxFrom.value = fxTo.value;
+                fxTo.value = tmp;
+                convertCurrency();
+            });
+
+            loadCurrencies().then(convertCurrency);
+        }
     });
 })();

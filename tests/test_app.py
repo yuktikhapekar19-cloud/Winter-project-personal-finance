@@ -3,8 +3,9 @@ import os
 import tempfile
 import unittest
 from datetime import date
+from unittest.mock import patch
 
-from app import create_app
+from app import _FX_CURRENCIES_CACHE, _FX_RATE_CACHE, create_app
 
 
 class FinanceAppTestCase(unittest.TestCase):
@@ -129,6 +130,51 @@ class FinanceAppTestCase(unittest.TestCase):
         self.client.post("/scope/switch", data={"scope": "real"}, follow_redirects=True)
         real_api = json.loads(self.client.get("/api/analytics?range=this_year").data)
         self.assertEqual(real_api["transaction_count"], 0)
+
+    def test_currency_converter_api_and_validation(self):
+        # Protected route check
+        unauth = self.client.get("/api/currency/convert?amount=100&from=INR&to=USD")
+        self.assertEqual(unauth.status_code, 302)
+
+        self.register_and_login("Fx User", "fx@example.com", "pass1234")
+        dash_html = self.client.get("/dashboard").data
+        self.assertIn(b"Currency Converter", dash_html)
+
+        # Reset caches for isolated test
+        _FX_CURRENCIES_CACHE["data"] = None
+        _FX_CURRENCIES_CACHE["expires"] = 0.0
+        _FX_RATE_CACHE.clear()
+
+        def fake_frankfurter(path, params=None):
+            if path == "/currencies":
+                return {"INR": "Indian Rupee", "USD": "United States Dollar", "EUR": "Euro"}
+            if path == "/latest":
+                return {"amount": 1.0, "base": params["base"], "date": "2026-12-08", "rates": {params["symbols"]: 0.012}}
+            raise AssertionError(f"Unexpected path {path}")
+
+        with patch("app._fetch_frankfurter_json", side_effect=fake_frankfurter):
+            curr_resp = self.client.get("/api/currency/currencies")
+            self.assertEqual(curr_resp.status_code, 200)
+            curr_data = json.loads(curr_resp.data)
+            self.assertEqual(curr_data["currencies"]["INR"], "Indian Rupee")
+
+            conv_resp = self.client.get("/api/currency/convert?amount=1000&from=INR&to=USD")
+            self.assertEqual(conv_resp.status_code, 200)
+            conv_data = json.loads(conv_resp.data)
+            self.assertEqual(conv_data["converted_amount"], 12.0)
+            self.assertEqual(conv_data["rate"], 0.012)
+            self.assertEqual(conv_data["date"], "2026-12-08")
+
+            # Same currency 1:1
+            same_resp = self.client.get("/api/currency/convert?amount=500&from=INR&to=INR")
+            self.assertEqual(same_resp.status_code, 200)
+            self.assertEqual(json.loads(same_resp.data)["converted_amount"], 500.0)
+
+            # Invalid amount and invalid currency code
+            bad_amt = self.client.get("/api/currency/convert?amount=-5&from=INR&to=USD")
+            self.assertEqual(bad_amt.status_code, 400)
+            bad_code = self.client.get("/api/currency/convert?amount=100&from=INVALID&to=USD")
+            self.assertEqual(bad_code.status_code, 400)
 
 
 if __name__ == "__main__":

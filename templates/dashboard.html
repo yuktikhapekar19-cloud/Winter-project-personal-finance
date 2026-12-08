@@ -172,5 +172,75 @@
         </div>
     </div>
 </div>
+
+<!-- Currency Converter (Frankfurter API) -->
+<div class="row g-3 mt-1">
+    <div class="col-12">
+        <div class="card-saas p-4">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Currency Converter</h6>
+                    <small class="text-muted">Live exchange rates via Frankfurter API</small>
+                </div>
+                <span class="badge badge-savings" id="fxRateDateBadge">Live Rates</span>
+            </div>
+
+            <form id="currencyConverterForm" class="row g-3 align-items-end">
+                <div class="col-sm-6 col-lg-3">
+                    <label for="fxAmount" class="form-label small fw-semibold">Amount</label>
+                    <input type="number" id="fxAmount" class="form-control" step="0.01" min="0.01" value="1000" required>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="fxFrom" class="form-label small fw-semibold">From Currency</label>
+                    <select id="fxFrom" class="form-select">
+                        <option value="INR" selected>INR - Indian Rupee</option>
+                        <option value="USD">USD - US Dollar</option>
+                        <option value="EUR">EUR - Euro</option>
+                        <option value="GBP">GBP - British Pound</option>
+                        <option value="JPY">JPY - Japanese Yen</option>
+                        <option value="AUD">AUD - Australian Dollar</option>
+                        <option value="CAD">CAD - Canadian Dollar</option>
+                        <option value="SGD">SGD - Singapore Dollar</option>
+                    </select>
+                </div>
+                <div class="col-auto d-grid">
+                    <button type="button" id="fxSwapBtn" class="btn btn-light border" title="Swap currencies" aria-label="Swap currencies">
+                        <i class="bi bi-arrow-left-right"></i>
+                    </button>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="fxTo" class="form-label small fw-semibold">To Currency</label>
+                    <select id="fxTo" class="form-select">
+                        <option value="INR">INR - Indian Rupee</option>
+                        <option value="USD" selected>USD - US Dollar</option>
+                        <option value="EUR">EUR - Euro</option>
+                        <option value="GBP">GBP - British Pound</option>
+                        <option value="JPY">JPY - Japanese Yen</option>
+                        <option value="AUD">AUD - Australian Dollar</option>
+                        <option value="CAD">CAD - Canadian Dollar</option>
+                        <option value="SGD">SGD - Singapore Dollar</option>
+                    </select>
+                </div>
+                <div class="col-sm-6 col-lg d-grid">
+                    <button type="submit" id="fxConvertBtn" class="btn btn-primary">
+                        <i class="bi bi-currency-exchange me-1"></i>Convert
+                    </button>
+                </div>
+            </form>
+
+            <div id="fxResultBox" class="p-3 rounded-3 bg-light border mt-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <div class="small text-muted">Converted Amount</div>
+                    <div class="fs-5 fw-bold text-savings" id="fxConvertedValue">Loading live rate...</div>
+                </div>
+                <div class="text-sm-end small text-muted">
+                    <div id="fxUnitRate">Fetching latest Frankfurter rate</div>
+                    <div id="fxRateMeta"></div>
+                </div>
+            </div>
+            <div id="fxErrorBox" class="alert alert-danger py-2 px-3 small mt-3 mb-0 d-none" role="alert"></div>
+        </div>
+    </div>
+</div>
 <script id="initialAnalyticsData" type="application/json">{{ analytics_data|tojson }}</script>
 {% endblock %}

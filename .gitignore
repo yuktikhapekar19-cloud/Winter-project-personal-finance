@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 venv/
 instance/
+.backup/
 .env
 .DS_Store
 Thumbs.db

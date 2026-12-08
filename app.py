@@ -8,8 +8,11 @@ import math
 import os
 import re
 import threading
+import time
 from typing import Optional
-from urllib.parse import urlsplit
+import urllib.error
+import urllib.request
+from urllib.parse import urlencode, urlsplit
 
 from flask import (
     Flask,
@@ -58,6 +61,12 @@ EXPENSE_CATEGORIES = [
 PAYMENT_METHODS = ["Cash", "UPI", "Debit Card", "Credit Card", "Net Banking"]
 INCOME_PAYMENT_METHODS = ["Bank Transfer", "UPI", "Cash", "Net Banking", "Cheque"]
 OVERALL_BUDGET_CATEGORY = "Overall"
+
+FRANKFURTER_BASES = ("https://api.frankfurter.dev/v1", "https://api.frankfurter.app")
+CURRENCY_CODE_REGEX = re.compile(r"^[A-Z]{3}$")
+_FX_CACHE_LOCK = threading.RLock()
+_FX_CURRENCIES_CACHE: dict = {"expires": 0.0, "data": None}
+_FX_RATE_CACHE: dict[tuple[str, str], dict] = {}
 
 
 def utcnow() -> datetime:
@@ -905,6 +914,102 @@ def seed_sample_transactions_for_user(store: JsonFinanceStore, user_id: int) -> 
 
 
 # ------------------------------------------------------------------
+# Frankfurter Currency Exchange Rate API Helpers
+# ------------------------------------------------------------------
+def _fetch_frankfurter_json(endpoint_path: str, params: Optional[dict] = None) -> dict:
+    """Fetch JSON from Frankfurter API with fallback mirror and timeout."""
+    query = f"?{urlencode(params)}" if params else ""
+    last_error = "Unknown error"
+    for base in FRANKFURTER_BASES:
+        url = f"{base}{endpoint_path}{query}"
+        req = urllib.request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "FinPulse/1.0"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                if resp.status != 200:
+                    last_error = f"HTTP {resp.status}"
+                    continue
+                return json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
+            last_error = str(exc)
+    raise RuntimeError(f"Frankfurter API unavailable: {last_error}")
+
+
+def get_supported_currencies() -> dict[str, str]:
+    """Return ISO currency codes mapped to full names from Frankfurter API."""
+    now = time.monotonic()
+    with _FX_CACHE_LOCK:
+        if _FX_CURRENCIES_CACHE["data"] and _FX_CURRENCIES_CACHE["expires"] > now:
+            return dict(_FX_CURRENCIES_CACHE["data"])
+
+    payload = _fetch_frankfurter_json("/currencies")
+    if not isinstance(payload, dict) or not payload:
+        raise RuntimeError("Invalid currency list received from Frankfurter API.")
+
+    cleaned = {str(k).upper(): str(v) for k, v in sorted(payload.items())}
+    with _FX_CACHE_LOCK:
+        _FX_CURRENCIES_CACHE["data"] = cleaned
+        _FX_CURRENCIES_CACHE["expires"] = now + 3600.0
+    return dict(cleaned)
+
+
+def convert_currency_via_frankfurter(amount: float, from_currency: str, to_currency: str) -> dict:
+    """Convert an amount between two currencies using Frankfurter latest rates."""
+    src = from_currency.strip().upper()
+    dst = to_currency.strip().upper()
+    if not CURRENCY_CODE_REGEX.match(src) or not CURRENCY_CODE_REGEX.match(dst):
+        raise ValueError("Invalid currency code.")
+
+    if src == dst:
+        return {
+            "amount": round(float(amount), 2),
+            "from": src,
+            "to": dst,
+            "rate": 1.0,
+            "converted_amount": round(float(amount), 2),
+            "date": date.today().isoformat(),
+            "source": "Frankfurter API",
+        }
+
+    now = time.monotonic()
+    cache_key = (src, dst)
+    cached_entry = None
+    with _FX_CACHE_LOCK:
+        entry = _FX_RATE_CACHE.get(cache_key)
+        if entry and entry["expires"] > now:
+            cached_entry = entry
+
+    if cached_entry is None:
+        payload = _fetch_frankfurter_json("/latest", {"base": src, "symbols": dst})
+        rates = payload.get("rates") or {}
+        if dst not in rates:
+            raise ValueError(f"Exchange rate for {src} to {dst} is unavailable.")
+        rate = float(rates[dst])
+        rate_date = str(payload.get("date") or date.today().isoformat())
+        with _FX_CACHE_LOCK:
+            _FX_RATE_CACHE[cache_key] = {
+                "rate": rate,
+                "date": rate_date,
+                "expires": now + 600.0,
+            }
+    else:
+        rate = float(cached_entry["rate"])
+        rate_date = cached_entry["date"]
+
+    return {
+        "amount": round(float(amount), 2),
+        "from": src,
+        "to": dst,
+        "rate": round(rate, 6),
+        "converted_amount": round(float(amount) * rate, 2),
+        "date": rate_date,
+        "source": "Frankfurter API",
+    }
+
+
+# ------------------------------------------------------------------
 # Flask Application Factory & Routes
 # ------------------------------------------------------------------
 def create_app(test_config: Optional[dict] = None) -> Flask:
@@ -1429,6 +1534,29 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
                 is_sample=is_sample_mode(),
             )
         )
+
+    @app.route("/api/currency/currencies")
+    @login_required
+    def api_currency_list():
+        try:
+            return jsonify({"currencies": get_supported_currencies()})
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 502
+
+    @app.route("/api/currency/convert")
+    @login_required
+    def api_currency_convert():
+        amount = parse_positive_amount(request.args.get("amount", ""))
+        from_curr = (request.args.get("from") or "INR").strip().upper()
+        to_curr = (request.args.get("to") or "USD").strip().upper()
+        if amount is None:
+            return jsonify({"error": "Please enter a valid positive amount."}), 400
+        try:
+            return jsonify(convert_currency_via_frankfurter(amount, from_curr, to_curr))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 502
 
     @app.route("/reports/export")
     @login_required
