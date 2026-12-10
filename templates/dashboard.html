@@ -179,10 +179,17 @@
         <div class="card-saas p-4">
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                 <div>
-                    <h6 class="fw-bold mb-0">Currency Converter</h6>
-                    <small class="text-muted">Live exchange rates via Frankfurter API</small>
+                    <h6 class="fw-bold mb-0">Currency Exchange &amp; Converter</h6>
+                    <small class="text-muted">Base currency: <strong>INR</strong> &bull; Live exchange rates via Frankfurter API</small>
                 </div>
-                <span class="badge badge-savings" id="fxRateDateBadge">Live Rates</span>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="spinner-border spinner-border-sm text-primary d-none" id="fxLoadingSpinner" role="status" aria-hidden="true"></span>
+                    <span class="badge badge-savings" id="fxRateDateBadge">Live Rates</span>
+                </div>
+            </div>
+
+            <div id="fxQuickRatesRow" class="d-flex flex-wrap gap-2 mb-3 small text-muted">
+                <span class="badge bg-light text-dark border px-2 py-1">Loading live INR exchange rates...</span>
             </div>
 
             <form id="currencyConverterForm" class="row g-3 align-items-end">
@@ -191,7 +198,7 @@
                     <input type="number" id="fxAmount" class="form-control" step="0.01" min="0.01" value="1000" required>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <label for="fxFrom" class="form-label small fw-semibold">From Currency</label>
+                    <label for="fxFrom" class="form-label small fw-semibold">Base / From Currency</label>
                     <select id="fxFrom" class="form-select">
                         <option value="INR" selected>INR - Indian Rupee</option>
                         <option value="USD">USD - US Dollar</option>
@@ -209,7 +216,7 @@
                     </button>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <label for="fxTo" class="form-label small fw-semibold">To Currency</label>
+                    <label for="fxTo" class="form-label small fw-semibold">Target Currency</label>
                     <select id="fxTo" class="form-select">
                         <option value="INR">INR - Indian Rupee</option>
                         <option value="USD" selected>USD - US Dollar</option>
@@ -230,11 +237,13 @@
 
             <div id="fxResultBox" class="p-3 rounded-3 bg-light border mt-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div>
-                    <div class="small text-muted">Converted Amount</div>
+                    <div class="small text-muted">
+                        Converted Amount (<span id="fxBaseLabel">INR</span> &rarr; <span id="fxTargetLabel">USD</span>)
+                    </div>
                     <div class="fs-5 fw-bold text-savings" id="fxConvertedValue">Loading live rate...</div>
                 </div>
                 <div class="text-sm-end small text-muted">
-                    <div id="fxUnitRate">Fetching latest Frankfurter rate</div>
+                    <div id="fxUnitRate">Fetching latest Frankfurter rate...</div>
                     <div id="fxRateMeta"></div>
                 </div>
             </div>

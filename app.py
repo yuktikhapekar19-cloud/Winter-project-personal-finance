@@ -46,6 +46,28 @@ INSTANCE_DIR = os.path.join(BASE_DIR, "instance")
 DEFAULT_DATA_FILE = os.path.join(INSTANCE_DIR, "finance_data.json")
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
+
+def _load_env_file(env_path: str) -> None:
+    """Load key=value pairs from .env into os.environ without overwriting existing vars."""
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key:
+                    os.environ.setdefault(key, value)
+    except OSError:
+        pass
+
+
+_load_env_file(os.path.join(BASE_DIR, ".env"))
+
 INCOME_CATEGORIES = ["Salary", "Pocket Money", "Business", "Freelancing", "Other Income"]
 EXPENSE_CATEGORIES = [
     "Food",
@@ -62,11 +84,30 @@ PAYMENT_METHODS = ["Cash", "UPI", "Debit Card", "Credit Card", "Net Banking"]
 INCOME_PAYMENT_METHODS = ["Bank Transfer", "UPI", "Cash", "Net Banking", "Cheque"]
 OVERALL_BUDGET_CATEGORY = "Overall"
 
-FRANKFURTER_BASES = ("https://api.frankfurter.dev/v1", "https://api.frankfurter.app")
+DEFAULT_BASE_CURRENCY = (os.environ.get("BASE_CURRENCY") or "INR").strip().upper()
+MAJOR_TARGET_CURRENCIES = ("USD", "EUR", "GBP", "JPY", "AUD", "CAD", "SGD", "CHF")
+FRANKFURTER_BASES = tuple(
+    b.rstrip("/")
+    for b in (
+        os.environ.get("FRANKFURTER_API_BASE") or "https://api.frankfurter.dev/v1",
+        os.environ.get("FRANKFURTER_FALLBACK_BASE") or "https://api.frankfurter.app",
+    )
+    if b
+)
+WORLDBANK_API_BASE = (os.environ.get("WORLDBANK_API_BASE") or "https://api.worldbank.org/v2").rstrip("/")
+GEMINI_API_BASE = (os.environ.get("GEMINI_API_BASE") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+API_TIMEOUT_SECONDS = max(2, int(os.environ.get("API_TIMEOUT_SECONDS") or 6))
+API_CACHE_TTL_SECONDS = max(60, int(os.environ.get("API_CACHE_TTL_SECONDS") or 600))
 CURRENCY_CODE_REGEX = re.compile(r"^[A-Z]{3}$")
+
 _FX_CACHE_LOCK = threading.RLock()
 _FX_CURRENCIES_CACHE: dict = {"expires": 0.0, "data": None}
 _FX_RATE_CACHE: dict[tuple[str, str], dict] = {}
+_FX_BULK_RATES_CACHE: dict[tuple[str, str], dict] = {}
+_MACRO_CACHE: dict = {"expires": 0.0, "data": None}
+_FX_TREND_CACHE: dict[str, dict] = {}
+_AI_CACHE: dict[tuple, dict] = {}
 
 
 def utcnow() -> datetime:
@@ -914,27 +955,48 @@ def seed_sample_transactions_for_user(store: JsonFinanceStore, user_id: int) -> 
 
 
 # ------------------------------------------------------------------
-# Frankfurter Currency Exchange Rate API Helpers
+# External API Helpers (Frankfurter FX & World Bank Financial Data)
 # ------------------------------------------------------------------
+class ExternalAPIError(RuntimeError):
+    """Raised when an upstream financial API fails or times out."""
+
+    def __init__(self, message: str, status_code: int = 502):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _http_get_json(url: str, timeout: int = API_TIMEOUT_SECONDS):
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "FinPulse/1.0"},
+    )
+    api_key = os.environ.get("EXTERNAL_API_KEY", "").strip()
+    if api_key:
+        req.add_header("X-Api-Key", api_key)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        if resp.status != 200:
+            raise ExternalAPIError(f"Upstream service returned HTTP {resp.status}.", 502)
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def _fetch_frankfurter_json(endpoint_path: str, params: Optional[dict] = None) -> dict:
-    """Fetch JSON from Frankfurter API with fallback mirror and timeout."""
+    """Fetch JSON from Frankfurter API with fallback mirror, timeout, and error mapping."""
     query = f"?{urlencode(params)}" if params else ""
     last_error = "Unknown error"
+    timed_out = False
     for base in FRANKFURTER_BASES:
         url = f"{base}{endpoint_path}{query}"
-        req = urllib.request.Request(
-            url,
-            headers={"Accept": "application/json", "User-Agent": "FinPulse/1.0"},
-        )
         try:
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                if resp.status != 200:
-                    last_error = f"HTTP {resp.status}"
-                    continue
-                return json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
+            return _http_get_json(url)
+        except TimeoutError as exc:
+            timed_out = True
+            last_error = str(exc) or "Request timed out"
+        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, ExternalAPIError) as exc:
+            if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+                timed_out = True
             last_error = str(exc)
-    raise RuntimeError(f"Frankfurter API unavailable: {last_error}")
+    status = 504 if timed_out else 502
+    raise ExternalAPIError(f"Currency exchange service unavailable: {last_error}", status)
 
 
 def get_supported_currencies() -> dict[str, str]:
@@ -946,13 +1008,45 @@ def get_supported_currencies() -> dict[str, str]:
 
     payload = _fetch_frankfurter_json("/currencies")
     if not isinstance(payload, dict) or not payload:
-        raise RuntimeError("Invalid currency list received from Frankfurter API.")
+        raise ExternalAPIError("Invalid currency list received from Frankfurter API.", 502)
 
     cleaned = {str(k).upper(): str(v) for k, v in sorted(payload.items())}
     with _FX_CACHE_LOCK:
         _FX_CURRENCIES_CACHE["data"] = cleaned
         _FX_CURRENCIES_CACHE["expires"] = now + 3600.0
     return dict(cleaned)
+
+
+def get_latest_exchange_rates(base_currency: str = DEFAULT_BASE_CURRENCY, symbols: tuple[str, ...] = MAJOR_TARGET_CURRENCIES) -> dict:
+    """Fetch latest exchange rates for major currencies against base_currency."""
+    base = base_currency.strip().upper()
+    if not CURRENCY_CODE_REGEX.match(base):
+        raise ValueError("Invalid base currency code.")
+
+    targets = [s for s in symbols if s != base]
+    symbols_str = ",".join(targets)
+    cache_key = (base, symbols_str)
+    now = time.monotonic()
+    with _FX_CACHE_LOCK:
+        entry = _FX_BULK_RATES_CACHE.get(cache_key)
+        if entry and entry["expires"] > now:
+            return dict(entry["data"])
+
+    payload = _fetch_frankfurter_json("/latest", {"base": base, "symbols": symbols_str})
+    raw_rates = payload.get("rates") or {}
+    if not isinstance(raw_rates, dict) or not raw_rates:
+        raise ExternalAPIError("No exchange rates returned by Frankfurter API.", 502)
+
+    result = {
+        "base": base,
+        "date": str(payload.get("date") or date.today().isoformat()),
+        "last_updated": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "rates": {str(k).upper(): round(float(v), 6) for k, v in raw_rates.items()},
+        "source": "Frankfurter API",
+    }
+    with _FX_CACHE_LOCK:
+        _FX_BULK_RATES_CACHE[cache_key] = {"data": result, "expires": now + float(API_CACHE_TTL_SECONDS)}
+    return dict(result)
 
 
 def convert_currency_via_frankfurter(amount: float, from_currency: str, to_currency: str) -> dict:
@@ -970,6 +1064,7 @@ def convert_currency_via_frankfurter(amount: float, from_currency: str, to_curre
             "rate": 1.0,
             "converted_amount": round(float(amount), 2),
             "date": date.today().isoformat(),
+            "last_updated": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
             "source": "Frankfurter API",
         }
 
@@ -988,15 +1083,18 @@ def convert_currency_via_frankfurter(amount: float, from_currency: str, to_curre
             raise ValueError(f"Exchange rate for {src} to {dst} is unavailable.")
         rate = float(rates[dst])
         rate_date = str(payload.get("date") or date.today().isoformat())
+        last_updated = utcnow().strftime("%Y-%m-%d %H:%M UTC")
         with _FX_CACHE_LOCK:
             _FX_RATE_CACHE[cache_key] = {
                 "rate": rate,
                 "date": rate_date,
-                "expires": now + 600.0,
+                "last_updated": last_updated,
+                "expires": now + float(API_CACHE_TTL_SECONDS),
             }
     else:
         rate = float(cached_entry["rate"])
         rate_date = cached_entry["date"]
+        last_updated = cached_entry["last_updated"]
 
     return {
         "amount": round(float(amount), 2),
@@ -1005,8 +1103,471 @@ def convert_currency_via_frankfurter(amount: float, from_currency: str, to_curre
         "rate": round(rate, 6),
         "converted_amount": round(float(amount) * rate, 2),
         "date": rate_date,
+        "last_updated": last_updated,
         "source": "Frankfurter API",
     }
+
+
+def _fetch_worldbank_indicator(country: str, indicator: str) -> Optional[dict]:
+    """Fetch latest non-null indicator observation from World Bank Indicators API v2."""
+    url = f"{WORLDBANK_API_BASE}/country/{country}/indicator/{indicator}?format=json&mrv=6"
+    try:
+        payload = _http_get_json(url)
+    except TimeoutError as exc:
+        raise ExternalAPIError(f"World Bank API timed out: {exc}", 504)
+    except (urllib.error.URLError, urllib.error.HTTPError, ValueError, ExternalAPIError) as exc:
+        raise ExternalAPIError(f"World Bank API unavailable: {exc}", 502)
+
+    if not isinstance(payload, list) or len(payload) < 2 or not isinstance(payload[1], list):
+        return None
+    for obs in payload[1]:
+        if isinstance(obs, dict) and obs.get("value") is not None:
+            return {
+                "indicator_id": indicator,
+                "indicator_name": str((obs.get("indicator") or {}).get("value") or indicator),
+                "country": str((obs.get("country") or {}).get("value") or country),
+                "year": str(obs.get("date") or ""),
+                "value": round(float(obs["value"]), 2),
+            }
+    return None
+
+
+def get_worldbank_macro_insights() -> dict:
+    """Return cached India CPI inflation and GDP growth benchmarks from World Bank API."""
+    now = time.monotonic()
+    with _FX_CACHE_LOCK:
+        if _MACRO_CACHE["data"] and _MACRO_CACHE["expires"] > now:
+            return dict(_MACRO_CACHE["data"])
+
+    inflation = _fetch_worldbank_indicator("IND", "FP.CPI.TOTL.ZG")
+    gdp_growth = _fetch_worldbank_indicator("IND", "NY.GDP.MKTP.KD.ZG")
+    if not inflation and not gdp_growth:
+        raise ExternalAPIError("No benchmark observations returned by World Bank API.", 502)
+
+    result = {
+        "inflation": inflation,
+        "gdp_growth": gdp_growth,
+        "last_updated": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "source": "World Bank Indicators API v2",
+    }
+    with _FX_CACHE_LOCK:
+        _MACRO_CACHE["data"] = result
+        _MACRO_CACHE["expires"] = now + 3600.0
+    return dict(result)
+
+
+def get_fx_30d_trend(base_currency: str = DEFAULT_BASE_CURRENCY) -> dict:
+    """Fetch 30-day exchange rate trend for USD, EUR, GBP via Frankfurter time-series API."""
+    base = base_currency.strip().upper()
+    now = time.monotonic()
+    with _FX_CACHE_LOCK:
+        entry = _FX_TREND_CACHE.get(base)
+        if entry and entry["expires"] > now:
+            return dict(entry["data"])
+
+    end_d = date.today()
+    start_d = end_d - timedelta(days=30)
+    payload = _fetch_frankfurter_json(
+        f"/{start_d.isoformat()}..{end_d.isoformat()}",
+        {"base": base, "symbols": "USD,EUR,GBP"},
+    )
+    rates_map = payload.get("rates") or {}
+    if not isinstance(rates_map, dict) or not rates_map:
+        raise ExternalAPIError("No historical FX trend returned by Frankfurter API.", 502)
+
+    sorted_dates = sorted(rates_map.keys())
+    first_rates = rates_map[sorted_dates[0]]
+    latest_rates = rates_map[sorted_dates[-1]]
+
+    trends = []
+    for code in ("USD", "EUR", "GBP"):
+        if code in first_rates and code in latest_rates:
+            start_val = float(first_rates[code])
+            end_val = float(latest_rates[code])
+            pct_change = round(((end_val - start_val) / start_val) * 100, 2) if start_val else 0.0
+            trends.append(
+                {
+                    "currency": code,
+                    "start_rate": round(start_val, 6),
+                    "latest_rate": round(end_val, 6),
+                    "change_pct": pct_change,
+                }
+            )
+
+    result = {
+        "base": base,
+        "start_date": sorted_dates[0],
+        "end_date": sorted_dates[-1],
+        "trends": trends,
+        "source": "Frankfurter Historical API",
+    }
+    with _FX_CACHE_LOCK:
+        _FX_TREND_CACHE[base] = {"data": result, "expires": now + float(API_CACHE_TTL_SECONDS)}
+    return dict(result)
+
+
+def get_financial_insights(store: JsonFinanceStore, user_id: int, is_sample: bool = False) -> dict:
+    """Combine user's real DB savings rate with live World Bank & Frankfurter benchmarks."""
+    user_analytics = compute_analytics(store, user_id, range_key="this_year", is_sample=is_sample)
+    user_savings_rate = float(user_analytics["summary"]["savings_percentage"])
+
+    macro = None
+    macro_error = None
+    try:
+        macro = get_worldbank_macro_insights()
+    except ExternalAPIError as exc:
+        macro_error = str(exc)
+
+    fx_trend = None
+    fx_error = None
+    try:
+        fx_trend = get_fx_30d_trend(DEFAULT_BASE_CURRENCY)
+    except ExternalAPIError as exc:
+        fx_error = str(exc)
+
+    if macro is None and fx_trend is None:
+        raise ExternalAPIError(macro_error or fx_error or "External financial APIs unavailable.", 502)
+
+    inflation_val = macro["inflation"]["value"] if (macro and macro.get("inflation")) else None
+    real_savings_margin = (
+        round(user_savings_rate - inflation_val, 2) if inflation_val is not None else None
+    )
+
+    return {
+        "base_currency": DEFAULT_BASE_CURRENCY,
+        "user_savings_rate": user_savings_rate,
+        "real_savings_margin": real_savings_margin,
+        "macro": macro,
+        "macro_error": macro_error,
+        "fx_trend": fx_trend,
+        "fx_error": fx_error,
+        "last_updated": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+    }
+
+
+def _post_gemini_json(prompt_text: str, api_key: str, model: str = GEMINI_MODEL) -> dict:
+    """Call Google Gemini generateContent REST API using x-goog-api-key header."""
+    url = f"{GEMINI_API_BASE}/models/{model}:generateContent"
+    body = json.dumps({"contents": [{"parts": [{"text": prompt_text}]}]}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-goog-api-key": api_key,
+            "User-Agent": "FinPulse/1.0",
+        },
+    )
+    timeout = max(API_TIMEOUT_SECONDS, 12)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            err_msg = (json.loads(err_body).get("error") or {}).get("message") or f"HTTP {exc.code}"
+        except Exception:
+            err_msg = f"HTTP {exc.code}"
+        if exc.code in (401, 403):
+            raise ExternalAPIError("Gemini API key was rejected. Check GEMINI_API_KEY in .env.", 502)
+        if exc.code == 429:
+            raise ExternalAPIError("Gemini API rate limit reached. Please wait a moment and try again.", 502)
+        raise ExternalAPIError(f"Gemini API error: {err_msg}", 502)
+    except TimeoutError as exc:
+        raise ExternalAPIError(f"Gemini API request timed out: {exc}", 504)
+    except (urllib.error.URLError, ValueError) as exc:
+        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+            raise ExternalAPIError("Gemini API request timed out.", 504)
+        raise ExternalAPIError(f"Gemini API unavailable: {exc}", 502)
+
+
+def build_local_finance_answer(
+    store: JsonFinanceStore,
+    user_id: int,
+    question: str,
+    is_sample: bool = False,
+) -> dict:
+    """Analyze the user's real DB transactions, budgets, and categories directly."""
+    q = question.strip().lower()
+    summary = get_dashboard_summary(store, user_id, is_sample=is_sample)
+    today = date.today()
+    budget_info = compute_budget_overview(store, user_id, today.month, today.year, is_sample=is_sample)
+    all_tx = sorted(
+        store.list_transactions(user_id, is_sample=is_sample),
+        key=lambda t: (t.date, t.id),
+        reverse=True,
+    )
+
+    # Keyword search across user's real transactions & categories
+    stop_words = {
+        "show", "find", "search", "analyze", "my", "the", "and", "for", "with",
+        "how", "can", "what", "are", "this", "month", "year", "about", "check",
+        "review", "summarize", "total", "give", "from", "into", "your", "please",
+    }
+    tokens = [w for w in re.findall(r"[a-z0-9]+", q) if len(w) >= 3 and w not in stop_words]
+    matched_tx = [
+        t for t in all_tx
+        if any(tok in t.title.lower() or tok in t.category.lower() or tok in t.payment_method.lower() or tok in t.description.lower() for tok in tokens)
+    ] if tokens else []
+
+    lines: list[str] = []
+    scope_label = "Sample Sandbox" if is_sample else "Real Records"
+
+    if matched_tx and not any(k in q for k in ("summarize", "income vs", "overall")):
+        inc_sum = sum(t.amount for t in matched_tx if t.type == "income")
+        exp_sum = sum(t.amount for t in matched_tx if t.type == "expense")
+        lines.append(f"Search Results ({scope_label}) — {len(matched_tx)} matching transaction(s):")
+        if inc_sum > 0:
+            lines.append(f"• Matching Income: ₹{inc_sum:,.2f}")
+        if exp_sum > 0:
+            lines.append(f"• Matching Expenses: ₹{exp_sum:,.2f}")
+        for t in matched_tx[:5]:
+            sign = "+" if t.type == "income" else "-"
+            lines.append(f"• {t.date.isoformat()} | {t.title} ({t.category}, {t.payment_method}): {sign}₹{t.amount:,.2f}")
+    elif any(k in q for k in ("budget", "overspend", "limit", "exceed")):
+        ov = budget_info["overall"]
+        lines.append(f"Budget Overview ({today.strftime('%b %Y')}, {scope_label}):")
+        if ov["has_budget"]:
+            lines.append(f"• Monthly Budget: ₹{ov['limit']:,.2f} | Used: ₹{ov['used']:,.2f} ({ov['percentage']}%) | Remaining: ₹{ov['remaining']:,.2f}")
+        else:
+            lines.append(f"• No overall monthly budget set yet. Month expenses so far: ₹{ov['used']:,.2f}.")
+        if budget_info["categories"]:
+            for c in budget_info["categories"][:4]:
+                lines.append(f"• {c['category']}: ₹{c['used']:,.2f} / ₹{c['budget']:,.2f} ({c['percentage']}%)")
+        if budget_info["warnings"]:
+            for w in budget_info["warnings"]:
+                lines.append(f"• Warning: {w['scope']} is over budget by ₹{w['over_by']:,.2f}.")
+        else:
+            lines.append("• All set budgets are currently within limit.")
+    elif any(k in q for k in ("recent", "transaction", "history", "payment", "upi", "card")):
+        lines.append(f"Recent Transactions ({scope_label}):")
+        if not all_tx:
+            lines.append("• No transactions recorded yet. Use Quick Add to add income or expenses.")
+        for t in all_tx[:5]:
+            sign = "+" if t.type == "income" else "-"
+            lines.append(f"• {t.date.isoformat()} | {t.title} ({t.category}, {t.payment_method}): {sign}₹{t.amount:,.2f}")
+    elif any(k in q for k in ("report", "csv", "excel", "export")):
+        lines.append("Reports & Export Guide:")
+        lines.append("• Open 'Reports & CSV' in the left sidebar (or use Export CSV on Transaction History).")
+        lines.append("• Available reports: Monthly Income, Monthly Expense, Category-wise Expense, Savings Report, and Date-wise Transactions.")
+        lines.append("• Download any report in CSV or Excel (.xlsx) format with one click.")
+    elif any(k in q for k in ("currency", "usd", "eur", "gbp", "convert", "exchange")):
+        lines.append("Currency Converter Guide:")
+        lines.append(f"• Your base balance is ₹{summary['current_balance']:,.2f} INR across {summary['total_tx_count']} transactions.")
+        lines.append("• Scroll to the Currency Exchange & Converter card at the bottom of the Dashboard to convert any amount via live Frankfurter API rates.")
+    else:
+        savings_rate = round((summary["total_savings"] / summary["total_income"]) * 100, 1) if summary["total_income"] > 0 else 0.0
+        lines.append(f"Financial Summary ({scope_label}):")
+        lines.append(f"• Total Income: ₹{summary['total_income']:,.2f} | Total Expenses: ₹{summary['total_expenses']:,.2f}")
+        lines.append(f"• Total Savings / Balance: ₹{summary['total_savings']:,.2f} (Savings rate: {savings_rate}%)")
+        lines.append(f"• This Month: Income ₹{summary['month_income']:,.2f}, Expenses ₹{summary['month_expenses']:,.2f}, Savings ₹{summary['month_savings']:,.2f}")
+        if summary["category_summary"]:
+            top_c = summary["category_summary"][0]
+            lines.append(f"• Highest Expense Category: {top_c['category']} — ₹{top_c['amount']:,.2f} ({top_c['percentage']}% of expenses)")
+        if budget_info["warnings"]:
+            lines.append(f"• Budget Alert: {len(budget_info['warnings'])} budget limit(s) exceeded this month.")
+
+    return {
+        "answer": "\n".join(lines),
+        "model": "local-analytics",
+        "source": "FinPulse Smart Search (Real DB)",
+        "generated_at": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+    }
+
+
+def ask_gemini_financial_advisor(
+    store: JsonFinanceStore,
+    user_id: int,
+    question: str,
+    is_sample: bool = False,
+) -> dict:
+    """Answer via Google Gemini API when GEMINI_API_KEY is configured, else real local DB search."""
+    clean_q = (question or "").strip()
+    if len(clean_q) < 3 or len(clean_q) > 500:
+        raise ValueError("Please enter a question between 3 and 500 characters.")
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return build_local_finance_answer(store, user_id, clean_q, is_sample=is_sample)
+
+    summary = get_dashboard_summary(store, user_id, is_sample=is_sample)
+    today = date.today()
+    budget_info = compute_budget_overview(store, user_id, today.month, today.year, is_sample=is_sample)
+    model = (os.environ.get("GEMINI_MODEL") or GEMINI_MODEL).strip()
+
+    cache_key = (
+        user_id,
+        is_sample,
+        clean_q.lower(),
+        summary["total_tx_count"],
+        summary["total_income"],
+        summary["total_expenses"],
+        len(budget_info["warnings"]),
+    )
+    now = time.monotonic()
+    with _FX_CACHE_LOCK:
+        cached = _AI_CACHE.get(cache_key)
+        if cached and cached["expires"] > now:
+            return dict(cached["data"])
+
+    top_cats = ", ".join(
+        f"{c['category']}: INR {c['amount']:,.2f} ({c['percentage']}%)"
+        for c in summary["category_summary"][:5]
+    ) or "None yet"
+    budget_warnings = ", ".join(
+        f"{w['scope']} over by INR {w['over_by']:,.2f}" for w in budget_info["warnings"]
+    ) or "None"
+    recent_list = sorted(
+        store.list_transactions(user_id, is_sample=is_sample),
+        key=lambda t: (t.date, t.id),
+        reverse=True,
+    )[:5]
+    recent_text = ", ".join(
+        f"{t.date.isoformat()} {t.type.upper()} {t.title} ({t.category}, ₹{t.amount:,.2f})"
+        for t in recent_list
+    ) or "No transactions recorded"
+
+    prompt_text = (
+        "You are FinPulse AI, a personal finance assistant embedded in the Personal Finance & Expense Analytics System. "
+        "Answer ONLY with practical, project-relevant financial insights (3-5 concise bullets, max 140 words) using Indian Rupees (₹). "
+        "Use ONLY the user's real financial data below—never invent transactions.\n\n"
+        f"Snapshot ({'Sample Sandbox' if is_sample else 'Real Data'}):\n"
+        f"- Total Income: ₹{summary['total_income']:,.2f}\n"
+        f"- Total Expenses: ₹{summary['total_expenses']:,.2f}\n"
+        f"- Total Savings / Balance: ₹{summary['total_savings']:,.2f}\n"
+        f"- Current Month Income: ₹{summary['month_income']:,.2f}, Expenses: ₹{summary['month_expenses']:,.2f}\n"
+        f"- Top Expense Categories: {top_cats}\n"
+        f"- Overall Monthly Budget Limit: ₹{budget_info['overall']['limit']:,.2f} (Used: ₹{budget_info['overall']['used']:,.2f})\n"
+        f"- Budget Warnings: {budget_warnings}\n"
+        f"- Recent Transactions: {recent_text}\n\n"
+        f"User Question: {clean_q}"
+    )
+
+    payload = _post_gemini_json(prompt_text, api_key=api_key, model=model)
+    candidates = payload.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    answer_text = "\n".join(str(p.get("text", "")).strip() for p in parts if p.get("text")).strip()
+    if not answer_text:
+        raise ExternalAPIError("Gemini API returned an empty response.", 502)
+
+    result = {
+        "answer": answer_text,
+        "model": model,
+        "source": "Google Gemini API",
+        "generated_at": utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+    }
+    with _FX_CACHE_LOCK:
+        _AI_CACHE[cache_key] = {"data": result, "expires": now + 120.0}
+    return dict(result)
+
+
+def get_project_ai_suggestions(
+    store: JsonFinanceStore,
+    user_id: int,
+    query: str = "",
+    is_sample: bool = False,
+) -> list[dict]:
+    """Generate dynamic project-related AI search suggestions from live user records."""
+    summary = get_dashboard_summary(store, user_id, is_sample=is_sample)
+    today = date.today()
+    budget_info = compute_budget_overview(store, user_id, today.month, today.year, is_sample=is_sample)
+
+    suggestions: list[dict] = []
+    if summary["category_summary"]:
+        top_cat = summary["category_summary"][0]
+        suggestions.append(
+            {
+                "title": f"Analyze {top_cat['category']} spending ({top_cat['percentage']}%)",
+                "category": "Expenses",
+                "prompt": f"Analyze my {top_cat['category']} expenses (₹{top_cat['amount']:,.2f}) and suggest how to optimize them.",
+            }
+        )
+    for w in budget_info["warnings"][:2]:
+        suggestions.append(
+            {
+                "title": f"Fix {w['scope']} overspending",
+                "category": "Budgets",
+                "prompt": f"I exceeded my {w['scope']} budget by ₹{w['over_by']:,.2f}. How should I control spending for the rest of the month?",
+            }
+        )
+
+    suggestions.extend(
+        [
+            {
+                "title": "Summarize my income vs expenses",
+                "category": "Dashboard",
+                "prompt": "Summarize my total income, total expenses, and current savings balance.",
+            },
+            {
+                "title": "How can I increase my monthly savings?",
+                "category": "Savings",
+                "prompt": "Based on my current income and expense categories, give me 3 practical ways to increase my monthly savings.",
+            },
+            {
+                "title": "Check my monthly & category budgets",
+                "category": "Budgets",
+                "prompt": "Review my monthly overall and category budget limits and highlight any risks.",
+            },
+            {
+                "title": "Review my recent transactions",
+                "category": "Transactions",
+                "prompt": "Review my recent transactions and identify any unusual or avoidable expenses.",
+            },
+            {
+                "title": "Compare savings with inflation rate",
+                "category": "Analytics",
+                "prompt": "How can I protect my savings against inflation using my current income and expenses?",
+            },
+            {
+                "title": "How to export CSV / Excel reports?",
+                "category": "Reports",
+                "prompt": "Which reports should I export in CSV or Excel to track monthly income, expenses, and savings?",
+            },
+            {
+                "title": "Currency conversion & international spending tips",
+                "category": "Currency",
+                "prompt": "How does converting INR expenses to USD or EUR affect my travel or shopping budget?",
+            },
+        ]
+    )
+
+    q = (query or "").strip().lower()
+    if q:
+        # Also search user's real matching transactions by title/category/payment method
+        all_tx = store.list_transactions(user_id, is_sample=is_sample)
+        matching_tx = [
+            t for t in all_tx
+            if q in t.title.lower() or q in t.category.lower() or q in t.payment_method.lower() or q in t.description.lower()
+        ]
+        dynamic_hits: list[dict] = []
+        if matching_tx:
+            total_amt = sum(t.amount for t in matching_tx)
+            dynamic_hits.append(
+                {
+                    "title": f"Search \"{query.strip()}\" ({len(matching_tx)} records, ₹{total_amt:,.2f})",
+                    "category": "Search Results",
+                    "prompt": f"Search my transactions for {query.strip()}",
+                }
+            )
+        filtered = [
+            s
+            for s in suggestions
+            if q in s["title"].lower() or q in s["category"].lower() or q in s["prompt"].lower()
+        ]
+        combined = dynamic_hits + filtered
+        if combined:
+            return combined[:6]
+        return [
+            {
+                "title": f"Ask FinPulse AI about \"{query.strip()}\"",
+                "category": "Project Finance",
+                "prompt": f"In the context of my personal income, expenses, budgets, and savings: {query.strip()}",
+            }
+        ]
+    return suggestions[:6]
 
 
 # ------------------------------------------------------------------
@@ -1097,6 +1658,7 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             "today_iso": today.isoformat(),
             "current_month": today.month,
             "current_year": today.year,
+            "gemini_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
         }
 
     # Error Handlers
@@ -1540,14 +2102,25 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
     def api_currency_list():
         try:
             return jsonify({"currencies": get_supported_currencies()})
-        except RuntimeError as exc:
-            return jsonify({"error": str(exc)}), 502
+        except ExternalAPIError as exc:
+            return jsonify({"error": str(exc)}), exc.status_code
+
+    @app.route("/api/currency/rates")
+    @login_required
+    def api_currency_rates():
+        base_curr = (request.args.get("base") or DEFAULT_BASE_CURRENCY).strip().upper()
+        try:
+            return jsonify(get_latest_exchange_rates(base_curr))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ExternalAPIError as exc:
+            return jsonify({"error": str(exc)}), exc.status_code
 
     @app.route("/api/currency/convert")
     @login_required
     def api_currency_convert():
         amount = parse_positive_amount(request.args.get("amount", ""))
-        from_curr = (request.args.get("from") or "INR").strip().upper()
+        from_curr = (request.args.get("from") or DEFAULT_BASE_CURRENCY).strip().upper()
         to_curr = (request.args.get("to") or "USD").strip().upper()
         if amount is None:
             return jsonify({"error": "Please enter a valid positive amount."}), 400
@@ -1555,8 +2128,44 @@ def create_app(test_config: Optional[dict] = None) -> Flask:
             return jsonify(convert_currency_via_frankfurter(amount, from_curr, to_curr))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        except RuntimeError as exc:
-            return jsonify({"error": str(exc)}), 502
+        except ExternalAPIError as exc:
+            return jsonify({"error": str(exc)}), exc.status_code
+
+    @app.route("/api/financial-insights")
+    @login_required
+    def api_financial_insights():
+        try:
+            return jsonify(get_financial_insights(store, current_user.id, is_sample=is_sample_mode()))
+        except ExternalAPIError as exc:
+            return jsonify({"error": str(exc)}), exc.status_code
+
+    @app.route("/api/ai/suggestions")
+    @login_required
+    def api_ai_suggestions():
+        q = (request.args.get("q") or "").strip()
+        return jsonify(
+            {
+                "suggestions": get_project_ai_suggestions(
+                    store, current_user.id, query=q, is_sample=is_sample_mode()
+                )
+            }
+        )
+
+    @app.route("/api/ai/ask", methods=["POST"])
+    @login_required
+    def api_ai_ask():
+        data = request.get_json(silent=True) or {}
+        question = data.get("question") or request.form.get("question") or ""
+        try:
+            return jsonify(
+                ask_gemini_financial_advisor(
+                    store, current_user.id, question=question, is_sample=is_sample_mode()
+                )
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except ExternalAPIError as exc:
+            return jsonify({"error": str(exc)}), exc.status_code
 
     @app.route("/reports/export")
     @login_required

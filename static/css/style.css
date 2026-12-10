@@ -87,6 +87,13 @@ body { font-family: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans
 .progress { height: 10px; border-radius: 999px; background: #e2e8f0; }
 .progress-bar { border-radius: 999px; }
 
+.ai-side-drawer { width: min(430px, 100vw) !important; }
+.ai-suggestions-box { max-height: 210px; overflow-y: auto; }
+.ai-suggestion-item { cursor: pointer; transition: background-color 0.15s ease; }
+.ai-suggestion-item:hover { background-color: #f1f5f9; }
+.ai-msg-user { align-self: flex-end; max-width: 88%; background: var(--savings-color); color: #fff; border-radius: 14px 14px 4px 14px; padding: 0.6rem 0.85rem; font-size: 0.88rem; }
+.ai-msg-bot { align-self: flex-start; max-width: 95%; background: #f8fafc; border: 1px solid var(--border-soft); border-radius: 14px 14px 14px 4px; padding: 0.75rem 0.9rem; font-size: 0.88rem; white-space: pre-line; }
+
 .sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.5); z-index: 1035; }
 @media (max-width: 991.98px) {
     .sidebar { transform: translateX(-100%); }

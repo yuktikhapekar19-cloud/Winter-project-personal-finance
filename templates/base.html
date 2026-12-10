@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{% block title %}FinPulse{% endblock %} | Personal Finance &amp; Expense Analytics</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -99,6 +100,9 @@
                     </button>
                 </form>
                 {% endif %}
+                <button type="button" class="btn btn-outline-primary btn-sm px-3" data-bs-toggle="offcanvas" data-bs-target="#geminiSideDrawer" aria-controls="geminiSideDrawer">
+                    <i class="bi bi-stars me-1"></i>Ask AI
+                </button>
                 <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#quickAddModal">
                     <i class="bi bi-plus-lg me-1"></i>Quick Add
                 </button>
@@ -249,6 +253,52 @@
                     <button type="submit" class="btn btn-primary px-4">Update Transaction</button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<!-- Gemini AI Side Panel (Offcanvas Right Drawer) -->
+<div class="offcanvas offcanvas-end ai-side-drawer" tabindex="-1" id="geminiSideDrawer" aria-labelledby="geminiSideDrawerLabel">
+    <div class="offcanvas-header border-bottom bg-light">
+        <div class="d-flex align-items-center gap-2">
+            <div class="kpi-icon kpi-icon-savings" style="width:36px;height:36px;font-size:1rem;"><i class="bi bi-stars"></i></div>
+            <div>
+                <h6 class="offcanvas-title fw-bold mb-0" id="geminiSideDrawerLabel">FinPulse AI Assistant</h6>
+                <small class="text-muted">Project-aware insights powered by Gemini API</small>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge badge-savings" id="aiStatusBadge" data-default-label="{% if gemini_configured %}Gemini AI{% else %}Smart Search{% endif %}">{% if gemini_configured %}Gemini AI{% else %}Smart Search{% endif %}</span>
+            <button type="button" class="btn btn-sm btn-light border" id="aiClearChatBtn" title="Clear conversation"><i class="bi bi-trash3"></i></button>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+    </div>
+
+    <div class="offcanvas-body d-flex flex-column p-3 gap-3">
+        <!-- Search & Ask Input -->
+        <div>
+            <form id="aiAssistantForm" class="input-group">
+                <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+                <input type="text" id="aiPromptInput" class="form-control" maxlength="500" autocomplete="off" placeholder="Search or ask about expenses, budgets, savings...">
+                <button type="submit" id="aiAskBtn" class="btn btn-primary px-3">
+                    <span class="spinner-border spinner-border-sm d-none" id="aiLoadingSpinner" role="status" aria-hidden="true"></span>
+                    <i class="bi bi-send-fill" id="aiSendIcon"></i>
+                </button>
+            </form>
+            <div class="small text-muted mt-2 fw-semibold">Suggested for your finances:</div>
+            <div id="aiSuggestionsList" class="list-group list-group-flush border rounded-3 mt-1 ai-suggestions-box">
+                <div class="list-group-item small text-muted py-2">Loading project suggestions...</div>
+            </div>
+        </div>
+
+        <div id="aiErrorBox" class="alert alert-warning py-2 px-3 small mb-0 d-none" role="alert"></div>
+
+        <!-- Scrollable AI Chat Area -->
+        <div id="aiChatHistory" class="flex-grow-1 overflow-auto d-flex flex-column gap-2 pe-1">
+            <div class="p-3 rounded-3 bg-light border small text-muted" id="aiWelcomePlaceholder">
+                <i class="bi bi-stars text-primary me-1"></i>
+                Search a topic above or click any project suggestion to analyze your real income, expenses, budgets, and savings.
+            </div>
         </div>
     </div>
 </div>

@@ -52,6 +52,53 @@
     <div class="p-4 pb-2"><h6 class="fw-bold mb-0">Category Breakdown</h6></div>
     <div class="table-responsive"><table class="table table-saas mb-0"><thead><tr><th>Category</th><th>Count</th><th>Amount</th><th>Share</th></tr></thead><tbody id="analyticsCategoryTableBody"></tbody></table></div>
 </div>
+
+<!-- External Financial Data Insights (World Bank & Frankfurter APIs) -->
+<div class="card-saas p-4 mb-4" id="financialInsightsCard">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+            <h6 class="fw-bold mb-0">External Financial Benchmarks &amp; Currency Trends</h6>
+            <small class="text-muted">Live macroeconomic indicators (World Bank API) &amp; 30-day INR trend (Frankfurter API)</small>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <span class="spinner-border spinner-border-sm text-primary" id="insightsLoadingSpinner" role="status" aria-hidden="true"></span>
+            <span class="badge badge-savings" id="insightsUpdatedBadge">Fetching...</span>
+        </div>
+    </div>
+
+    <div id="insightsErrorBox" class="alert alert-warning py-2 px-3 small mb-3 d-none" role="alert"></div>
+
+    <div class="row g-3" id="insightsContentGrid">
+        <div class="col-md-4">
+            <div class="p-3 rounded-3 bg-light border h-100">
+                <div class="small text-muted">India CPI Inflation (World Bank)</div>
+                <div class="fs-5 fw-bold text-expense mt-1" id="insightInflationValue">—</div>
+                <div class="small text-muted" id="insightInflationMeta">Loading benchmark...</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="p-3 rounded-3 bg-light border h-100">
+                <div class="small text-muted">Real Savings vs Inflation Margin</div>
+                <div class="fs-5 fw-bold text-savings mt-1" id="insightRealMarginValue">—</div>
+                <div class="small text-muted" id="insightRealMarginMeta">Comparing your savings rate vs inflation</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="p-3 rounded-3 bg-light border h-100">
+                <div class="small text-muted">India GDP Growth (World Bank)</div>
+                <div class="fs-5 fw-bold text-income mt-1" id="insightGdpValue">—</div>
+                <div class="small text-muted" id="insightGdpMeta">Loading benchmark...</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-3 pt-3 border-top">
+        <div class="small fw-semibold text-muted mb-2">30-Day INR Exchange Rate Movement (Frankfurter API)</div>
+        <div class="d-flex flex-wrap gap-2" id="insightFxTrendList">
+            <span class="small text-muted">Loading 30-day currency trend...</span>
+        </div>
+    </div>
+</div>
 {% endif %}
 
 <div class="card-saas p-4 mb-4">

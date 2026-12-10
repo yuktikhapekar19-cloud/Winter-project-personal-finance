@@ -5,7 +5,16 @@ import unittest
 from datetime import date
 from unittest.mock import patch
 
-from app import _FX_CURRENCIES_CACHE, _FX_RATE_CACHE, create_app
+from app import (
+    ExternalAPIError,
+    _AI_CACHE,
+    _FX_BULK_RATES_CACHE,
+    _FX_CURRENCIES_CACHE,
+    _FX_RATE_CACHE,
+    _FX_TREND_CACHE,
+    _MACRO_CACHE,
+    create_app,
+)
 
 
 class FinanceAppTestCase(unittest.TestCase):
@@ -138,43 +147,155 @@ class FinanceAppTestCase(unittest.TestCase):
 
         self.register_and_login("Fx User", "fx@example.com", "pass1234")
         dash_html = self.client.get("/dashboard").data
-        self.assertIn(b"Currency Converter", dash_html)
+        self.assertIn(b"Currency Exchange", dash_html)
 
         # Reset caches for isolated test
         _FX_CURRENCIES_CACHE["data"] = None
         _FX_CURRENCIES_CACHE["expires"] = 0.0
         _FX_RATE_CACHE.clear()
+        _FX_BULK_RATES_CACHE.clear()
 
         def fake_frankfurter(path, params=None):
             if path == "/currencies":
                 return {"INR": "Indian Rupee", "USD": "United States Dollar", "EUR": "Euro"}
             if path == "/latest":
-                return {"amount": 1.0, "base": params["base"], "date": "2026-12-08", "rates": {params["symbols"]: 0.012}}
+                symbols = (params or {}).get("symbols", "")
+                if "," in symbols:
+                    return {
+                        "amount": 1.0,
+                        "base": params["base"],
+                        "date": "2026-12-08",
+                        "rates": {"USD": 0.012, "EUR": 0.011, "GBP": 0.0095},
+                    }
+                return {"amount": 1.0, "base": params["base"], "date": "2026-12-08", "rates": {symbols: 0.012}}
             raise AssertionError(f"Unexpected path {path}")
 
         with patch("app._fetch_frankfurter_json", side_effect=fake_frankfurter):
             curr_resp = self.client.get("/api/currency/currencies")
             self.assertEqual(curr_resp.status_code, 200)
-            curr_data = json.loads(curr_resp.data)
-            self.assertEqual(curr_data["currencies"]["INR"], "Indian Rupee")
+            self.assertEqual(json.loads(curr_resp.data)["currencies"]["INR"], "Indian Rupee")
+
+            rates_resp = self.client.get("/api/currency/rates?base=INR")
+            self.assertEqual(rates_resp.status_code, 200)
+            rates_data = json.loads(rates_resp.data)
+            self.assertEqual(rates_data["base"], "INR")
+            self.assertEqual(rates_data["rates"]["USD"], 0.012)
+            self.assertIn("last_updated", rates_data)
 
             conv_resp = self.client.get("/api/currency/convert?amount=1000&from=INR&to=USD")
             self.assertEqual(conv_resp.status_code, 200)
             conv_data = json.loads(conv_resp.data)
             self.assertEqual(conv_data["converted_amount"], 12.0)
             self.assertEqual(conv_data["rate"], 0.012)
-            self.assertEqual(conv_data["date"], "2026-12-08")
+            self.assertIn("last_updated", conv_data)
 
-            # Same currency 1:1
             same_resp = self.client.get("/api/currency/convert?amount=500&from=INR&to=INR")
             self.assertEqual(same_resp.status_code, 200)
             self.assertEqual(json.loads(same_resp.data)["converted_amount"], 500.0)
 
-            # Invalid amount and invalid currency code
-            bad_amt = self.client.get("/api/currency/convert?amount=-5&from=INR&to=USD")
-            self.assertEqual(bad_amt.status_code, 400)
-            bad_code = self.client.get("/api/currency/convert?amount=100&from=INVALID&to=USD")
-            self.assertEqual(bad_code.status_code, 400)
+            self.assertEqual(self.client.get("/api/currency/convert?amount=-5&from=INR&to=USD").status_code, 400)
+            self.assertEqual(self.client.get("/api/currency/convert?amount=100&from=INVALID&to=USD").status_code, 400)
+
+        # Timeout error handling -> 504
+        _FX_RATE_CACHE.clear()
+        with patch("app._fetch_frankfurter_json", side_effect=ExternalAPIError("Timed out", 504)):
+            err_resp = self.client.get("/api/currency/convert?amount=100&from=INR&to=USD")
+            self.assertEqual(err_resp.status_code, 504)
+            self.assertIn("error", json.loads(err_resp.data))
+
+    def test_financial_insights_api(self):
+        self.register_and_login("Insight User", "ins@example.com", "pass1234")
+        today_str = date.today().isoformat()
+        self.client.post(
+            "/income/add",
+            data={"title": "Salary", "amount": "10000", "category": "Salary", "date": today_str, "payment_method": "Bank Transfer"},
+        )
+        self.client.post(
+            "/expenses/add",
+            data={"title": "Rent", "amount": "4000", "category": "Rent", "date": today_str, "payment_method": "UPI"},
+        )
+
+        _MACRO_CACHE["data"] = None
+        _MACRO_CACHE["expires"] = 0.0
+        _FX_TREND_CACHE.clear()
+
+        def fake_wb(country, indicator):
+            if indicator == "FP.CPI.TOTL.ZG":
+                return {"indicator_id": indicator, "indicator_name": "Inflation", "country": "India", "year": "2025", "value": 4.9}
+            return {"indicator_id": indicator, "indicator_name": "GDP growth", "country": "India", "year": "2025", "value": 6.5}
+
+        def fake_trend(path, params=None):
+            return {
+                "rates": {
+                    "2026-11-08": {"USD": 0.0115, "EUR": 0.0108, "GBP": 0.0091},
+                    "2026-12-08": {"USD": 0.0120, "EUR": 0.0110, "GBP": 0.0095},
+                }
+            }
+
+        with patch("app._fetch_worldbank_indicator", side_effect=fake_wb), patch(
+            "app._fetch_frankfurter_json", side_effect=fake_trend
+        ):
+            resp = self.client.get("/api/financial-insights")
+            self.assertEqual(resp.status_code, 200)
+            payload = json.loads(resp.data)
+            self.assertEqual(payload["user_savings_rate"], 60.0)
+            self.assertEqual(payload["real_savings_margin"], 55.1)
+            self.assertEqual(payload["macro"]["inflation"]["value"], 4.9)
+            self.assertEqual(len(payload["fx_trend"]["trends"]), 3)
+
+    def test_gemini_ai_assistant_api(self):
+        unauth = self.client.post("/api/ai/ask", json={"question": "Analyze my spending"})
+        self.assertEqual(unauth.status_code, 302)
+
+        self.register_and_login("AI User", "ai@example.com", "pass1234")
+        self.client.post(
+            "/expenses/add",
+            data={"title": "Dinner", "amount": "1200", "category": "Food", "date": date.today().isoformat(), "payment_method": "UPI"},
+        )
+        dash_html = self.client.get("/dashboard").data
+        self.assertIn(b"geminiSideDrawer", dash_html)
+        self.assertIn(b"FinPulse AI Assistant", dash_html)
+
+        # Dynamic project-related search suggestions
+        sugg_all = json.loads(self.client.get("/api/ai/suggestions").data)
+        self.assertGreaterEqual(len(sugg_all["suggestions"]), 1)
+        self.assertIn("Food", sugg_all["suggestions"][0]["title"])
+
+        sugg_budget = json.loads(self.client.get("/api/ai/suggestions?q=budget").data)
+        self.assertTrue(any("budget" in s["prompt"].lower() for s in sugg_budget["suggestions"]))
+
+        sugg_tx = json.loads(self.client.get("/api/ai/suggestions?q=Dinner").data)
+        self.assertTrue(any("Dinner" in s["title"] for s in sugg_tx["suggestions"]))
+
+        _AI_CACHE.clear()
+        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+            local_resp = self.client.post("/api/ai/ask", json={"question": "Search my transactions for Dinner"})
+            self.assertEqual(local_resp.status_code, 200)
+            local_data = json.loads(local_resp.data)
+            self.assertEqual(local_data["source"], "FinPulse Smart Search (Real DB)")
+            self.assertIn("Dinner", local_data["answer"])
+            self.assertIn("1,200.00", local_data["answer"])
+
+        short_q = self.client.post("/api/ai/ask", json={"question": "hi"})
+        self.assertEqual(short_q.status_code, 400)
+
+        def fake_gemini(prompt_text, api_key, model="gemini-2.5-flash"):
+            self.assertEqual(api_key, "test-secret-key")
+            self.assertIn("Total Income", prompt_text)
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": "You are saving well. Keep tracking Food and Bills."}]}}
+                ]
+            }
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-secret-key"}, clear=False), patch(
+            "app._post_gemini_json", side_effect=fake_gemini
+        ):
+            ok_resp = self.client.post("/api/ai/ask", json={"question": "How is my spending?"})
+            self.assertEqual(ok_resp.status_code, 200)
+            ok_data = json.loads(ok_resp.data)
+            self.assertEqual(ok_data["source"], "Google Gemini API")
+            self.assertIn("saving well", ok_data["answer"])
 
 
 if __name__ == "__main__":

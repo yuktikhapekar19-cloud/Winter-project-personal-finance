@@ -279,12 +279,21 @@
             const fxTo = document.getElementById("fxTo");
             const fxSwapBtn = document.getElementById("fxSwapBtn");
             const fxConvertBtn = document.getElementById("fxConvertBtn");
+            const fxSpinner = document.getElementById("fxLoadingSpinner");
+            const fxQuickRatesRow = document.getElementById("fxQuickRatesRow");
             const fxResultBox = document.getElementById("fxResultBox");
+            const fxBaseLabel = document.getElementById("fxBaseLabel");
+            const fxTargetLabel = document.getElementById("fxTargetLabel");
             const fxConvertedValue = document.getElementById("fxConvertedValue");
             const fxUnitRate = document.getElementById("fxUnitRate");
             const fxRateMeta = document.getElementById("fxRateMeta");
             const fxRateDateBadge = document.getElementById("fxRateDateBadge");
             const fxErrorBox = document.getElementById("fxErrorBox");
+
+            function setFxLoading(loading) {
+                if (fxSpinner) fxSpinner.classList.toggle("d-none", !loading);
+                if (fxConvertBtn) fxConvertBtn.disabled = loading;
+            }
 
             function showFxError(message) {
                 if (fxErrorBox) {
@@ -292,6 +301,24 @@
                     fxErrorBox.classList.remove("d-none");
                 }
                 if (fxResultBox) fxResultBox.classList.add("d-none");
+            }
+
+            async function loadQuickRates(baseCode = "INR") {
+                if (!fxQuickRatesRow) return;
+                try {
+                    const resp = await fetch(`/api/currency/rates?base=${encodeURIComponent(baseCode)}`, { headers: { Accept: "application/json" } });
+                    const data = await resp.json();
+                    if (!resp.ok || !data.rates) {
+                        fxQuickRatesRow.innerHTML = `<span class="text-muted">${escapeHtml(data.error || "Live exchange rate strip unavailable.")}</span>`;
+                        return;
+                    }
+                    const items = ["USD", "EUR", "GBP", "JPY", "AUD", "SGD"]
+                        .filter((code) => data.rates[code] !== undefined)
+                        .map((code) => `<span class="badge bg-light text-dark border px-2 py-1">1 ${escapeHtml(data.base)} = <strong>${data.rates[code]} ${escapeHtml(code)}</strong></span>`);
+                    fxQuickRatesRow.innerHTML = items.join("");
+                } catch (_err) {
+                    fxQuickRatesRow.innerHTML = '<span class="text-muted">Live exchange rates temporarily unavailable.</span>';
+                }
             }
 
             async function loadCurrencies() {
@@ -325,7 +352,7 @@
 
                 if (fxErrorBox) fxErrorBox.classList.add("d-none");
                 if (fxResultBox) fxResultBox.classList.remove("d-none");
-                if (fxConvertBtn) fxConvertBtn.disabled = true;
+                setFxLoading(true);
 
                 try {
                     const params = new URLSearchParams({ amount: String(amount), from: fromCurr, to: toCurr });
@@ -337,14 +364,16 @@
                     }
                     const formattedSource = Number(data.amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                     const formattedTarget = Number(data.converted_amount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    if (fxBaseLabel) fxBaseLabel.textContent = data.from;
+                    if (fxTargetLabel) fxTargetLabel.textContent = data.to;
                     if (fxConvertedValue) fxConvertedValue.textContent = `${formattedSource} ${data.from} = ${formattedTarget} ${data.to}`;
-                    if (fxUnitRate) fxUnitRate.textContent = `1 ${data.from} = ${data.rate} ${data.to}`;
-                    if (fxRateMeta) fxRateMeta.textContent = `${data.source} • Rate date: ${data.date}`;
-                    if (fxRateDateBadge && data.date) fxRateDateBadge.textContent = `Updated ${data.date}`;
+                    if (fxUnitRate) fxUnitRate.textContent = `Exchange Rate: 1 ${data.from} = ${data.rate} ${data.to}`;
+                    if (fxRateMeta) fxRateMeta.textContent = `${data.source} • Rate date: ${data.date} • Last updated: ${data.last_updated || data.date}`;
+                    if (fxRateDateBadge && (data.last_updated || data.date)) fxRateDateBadge.textContent = `Updated ${data.last_updated || data.date}`;
                 } catch (_err) {
                     showFxError("Network error while contacting the currency conversion service.");
                 } finally {
-                    if (fxConvertBtn) fxConvertBtn.disabled = false;
+                    setFxLoading(false);
                 }
             }
 
@@ -360,7 +389,235 @@
                 convertCurrency();
             });
 
-            loadCurrencies().then(convertCurrency);
+            Promise.all([loadCurrencies(), loadQuickRates("INR")]).then(convertCurrency);
+        }
+
+        // External Financial Benchmarks & Currency Trends (Analytics Page)
+        const insightsCard = document.getElementById("financialInsightsCard");
+        if (insightsCard) {
+            const spinner = document.getElementById("insightsLoadingSpinner");
+            const updatedBadge = document.getElementById("insightsUpdatedBadge");
+            const errorBox = document.getElementById("insightsErrorBox");
+
+            (async () => {
+                try {
+                    const resp = await fetch("/api/financial-insights", { headers: { Accept: "application/json" } });
+                    const data = await resp.json();
+                    if (!resp.ok) {
+                        if (errorBox) {
+                            errorBox.textContent = data.error || "External financial insights are currently unavailable.";
+                            errorBox.classList.remove("d-none");
+                        }
+                        if (updatedBadge) updatedBadge.textContent = "Unavailable";
+                        return;
+                    }
+
+                    const macro = data.macro;
+                    const infEl = document.getElementById("insightInflationValue");
+                    const infMeta = document.getElementById("insightInflationMeta");
+                    if (macro?.inflation && infEl && infMeta) {
+                        infEl.textContent = `${macro.inflation.value}%`;
+                        infMeta.textContent = `${macro.inflation.country} (${macro.inflation.year}) • ${macro.source}`;
+                    } else if (infMeta) {
+                        infMeta.textContent = data.macro_error || "Inflation data unavailable";
+                    }
+
+                    const gdpEl = document.getElementById("insightGdpValue");
+                    const gdpMeta = document.getElementById("insightGdpMeta");
+                    if (macro?.gdp_growth && gdpEl && gdpMeta) {
+                        gdpEl.textContent = `${macro.gdp_growth.value}%`;
+                        gdpMeta.textContent = `Annual GDP growth (${macro.gdp_growth.year}) • ${macro.source}`;
+                    } else if (gdpMeta) {
+                        gdpMeta.textContent = data.macro_error || "GDP data unavailable";
+                    }
+
+                    const marginEl = document.getElementById("insightRealMarginValue");
+                    const marginMeta = document.getElementById("insightRealMarginMeta");
+                    if (marginEl && marginMeta) {
+                        if (data.real_savings_margin !== null && data.real_savings_margin !== undefined) {
+                            const sign = data.real_savings_margin >= 0 ? "+" : "";
+                            marginEl.textContent = `${sign}${data.real_savings_margin}%`;
+                            marginEl.className = `fs-5 fw-bold mt-1 ${data.real_savings_margin >= 0 ? "text-income" : "text-expense"}`;
+                            marginMeta.textContent = `Your savings rate (${data.user_savings_rate}%) minus CPI inflation`;
+                        } else {
+                            marginMeta.textContent = "Benchmark unavailable";
+                        }
+                    }
+
+                    const trendList = document.getElementById("insightFxTrendList");
+                    if (trendList) {
+                        const trends = data.fx_trend?.trends || [];
+                        if (trends.length > 0) {
+                            trendList.innerHTML = trends.map((t) => {
+                                const sign = t.change_pct >= 0 ? "+" : "";
+                                const cls = t.change_pct >= 0 ? "badge-income" : "badge-expense";
+                                return `<span class="badge ${cls} px-3 py-2">1 ${escapeHtml(data.base_currency)} = ${t.latest_rate} ${escapeHtml(t.currency)} (${sign}${t.change_pct}% / 30d)</span>`;
+                            }).join("");
+                        } else {
+                            trendList.innerHTML = `<span class="small text-muted">${escapeHtml(data.fx_error || "30-day FX trend unavailable.")}</span>`;
+                        }
+                    }
+
+                    if (updatedBadge && data.last_updated) updatedBadge.textContent = `Updated ${data.last_updated}`;
+                } catch (_err) {
+                    if (errorBox) {
+                        errorBox.textContent = "Unable to connect to external financial benchmark APIs.";
+                        errorBox.classList.remove("d-none");
+                    }
+                    if (updatedBadge) updatedBadge.textContent = "Offline";
+                } finally {
+                    if (spinner) spinner.classList.add("d-none");
+                }
+            })();
+        }
+
+        // FinPulse AI Side Drawer (Gemini API + Auto Project Search Suggestions)
+        const aiDrawer = document.getElementById("geminiSideDrawer");
+        const aiForm = document.getElementById("aiAssistantForm");
+        if (aiDrawer && aiForm) {
+            const aiInput = document.getElementById("aiPromptInput");
+            const aiAskBtn = document.getElementById("aiAskBtn");
+            const aiSpinner = document.getElementById("aiLoadingSpinner");
+            const aiSendIcon = document.getElementById("aiSendIcon");
+            const aiChatHistory = document.getElementById("aiChatHistory");
+            const aiSuggestionsList = document.getElementById("aiSuggestionsList");
+            const aiErrorBox = document.getElementById("aiErrorBox");
+            const aiStatusBadge = document.getElementById("aiStatusBadge");
+            const aiClearBtn = document.getElementById("aiClearChatBtn");
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+            let suggestTimer = null;
+
+            async function loadAiSuggestions(query = "") {
+                if (!aiSuggestionsList) return;
+                try {
+                    const params = new URLSearchParams();
+                    if (query.trim()) params.set("q", query.trim());
+                    const resp = await fetch(`/api/ai/suggestions?${params.toString()}`, { headers: { Accept: "application/json" } });
+                    if (!resp.ok) return;
+                    const data = await resp.json();
+                    const items = data.suggestions || [];
+                    if (items.length === 0) {
+                        aiSuggestionsList.innerHTML = '<div class="list-group-item small text-muted py-2">Type any finance question and press Enter.</div>';
+                        return;
+                    }
+                    aiSuggestionsList.innerHTML = items.map((item) => `
+                        <button type="button" class="list-group-item list-group-item-action ai-suggestion-item py-2 px-3 text-start d-flex justify-content-between align-items-center gap-2" data-prompt="${escapeHtml(item.prompt)}">
+                            <span class="small fw-medium text-truncate">${escapeHtml(item.title)}</span>
+                            <span class="badge bg-light text-secondary border">${escapeHtml(item.category)}</span>
+                        </button>`).join("");
+
+                    aiSuggestionsList.querySelectorAll(".ai-suggestion-item").forEach((btn) => {
+                        btn.addEventListener("click", () => {
+                            const prompt = btn.getAttribute("data-prompt") || "";
+                            if (aiInput) aiInput.value = prompt;
+                            submitAiQuestion(prompt);
+                        });
+                    });
+                } catch (_err) {
+                    aiSuggestionsList.innerHTML = '<div class="list-group-item small text-muted py-2">Type a question to ask FinPulse AI.</div>';
+                }
+            }
+
+            function appendChatBubble(role, text, meta = "") {
+                if (!aiChatHistory) return;
+                document.getElementById("aiWelcomePlaceholder")?.remove();
+                const wrapper = document.createElement("div");
+                if (role === "user") {
+                    wrapper.className = "ai-msg-user";
+                    wrapper.textContent = text;
+                } else {
+                    wrapper.className = "ai-msg-bot";
+                    const body = document.createElement("div");
+                    body.textContent = text;
+                    wrapper.appendChild(body);
+                    if (meta) {
+                        const metaEl = document.createElement("div");
+                        metaEl.className = "text-muted mt-1";
+                        metaEl.style.fontSize = "0.72rem";
+                        metaEl.textContent = meta;
+                        wrapper.appendChild(metaEl);
+                    }
+                }
+                aiChatHistory.appendChild(wrapper);
+                aiChatHistory.scrollTop = aiChatHistory.scrollHeight;
+            }
+
+            async function submitAiQuestion(questionText) {
+                const q = (questionText || "").trim();
+                if (q.length < 3) {
+                    if (aiErrorBox) {
+                        aiErrorBox.textContent = "Please enter a question (at least 3 characters).";
+                        aiErrorBox.classList.remove("d-none");
+                    }
+                    return;
+                }
+
+                if (aiErrorBox) aiErrorBox.classList.add("d-none");
+                appendChatBubble("user", q);
+                if (aiInput) aiInput.value = "";
+                if (aiAskBtn) aiAskBtn.disabled = true;
+                if (aiSpinner) aiSpinner.classList.remove("d-none");
+                if (aiSendIcon) aiSendIcon.classList.add("d-none");
+                if (aiStatusBadge) aiStatusBadge.textContent = "Thinking...";
+
+                try {
+                    const resp = await fetch("/api/ai/ask", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Accept: "application/json",
+                            "X-CSRFToken": csrfToken,
+                        },
+                        body: JSON.stringify({ question: q }),
+                    });
+                    const data = await resp.json();
+                    if (!resp.ok) {
+                        if (aiErrorBox) {
+                            aiErrorBox.textContent = data.error || "Unable to get an AI response right now.";
+                            aiErrorBox.classList.remove("d-none");
+                        }
+                        if (aiStatusBadge) aiStatusBadge.textContent = "Setup / Offline";
+                        return;
+                    }
+                    appendChatBubble("bot", data.answer || "", `${data.source} (${data.model}) • ${data.generated_at}`);
+                    if (aiStatusBadge) {
+                        aiStatusBadge.textContent = data.source === "Google Gemini API" ? "Gemini AI" : (aiStatusBadge.dataset.defaultLabel || "Smart Search");
+                    }
+                    loadAiSuggestions("");
+                } catch (_err) {
+                    if (aiErrorBox) {
+                        aiErrorBox.textContent = "Network error while contacting Gemini AI assistant.";
+                        aiErrorBox.classList.remove("d-none");
+                    }
+                    if (aiStatusBadge) aiStatusBadge.textContent = "Offline";
+                } finally {
+                    if (aiAskBtn) aiAskBtn.disabled = false;
+                    if (aiSpinner) aiSpinner.classList.add("d-none");
+                    if (aiSendIcon) aiSendIcon.classList.remove("d-none");
+                }
+            }
+
+            aiDrawer.addEventListener("show.bs.offcanvas", () => {
+                loadAiSuggestions(aiInput?.value || "");
+            });
+
+            aiInput?.addEventListener("input", () => {
+                clearTimeout(suggestTimer);
+                suggestTimer = setTimeout(() => loadAiSuggestions(aiInput.value), 180);
+            });
+
+            aiForm.addEventListener("submit", (e) => {
+                e.preventDefault();
+                submitAiQuestion(aiInput?.value || "");
+            });
+
+            aiClearBtn?.addEventListener("click", () => {
+                if (aiErrorBox) aiErrorBox.classList.add("d-none");
+                if (aiChatHistory) {
+                    aiChatHistory.innerHTML = '<div class="p-3 rounded-3 bg-light border small text-muted" id="aiWelcomePlaceholder"><i class="bi bi-stars text-primary me-1"></i>Search a topic above or click any project suggestion to analyze your real income, expenses, budgets, and savings.</div>';
+                }
+                loadAiSuggestions("");
+            });
         }
     });
 })();
